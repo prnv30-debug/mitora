@@ -1,36 +1,78 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# Mitora — Training Ledger
 
-## Getting Started
+A full-stack training log and mesocycle planner. Athletes run written blocks with
+weekly RIR targets; the app applies a deterministic progression protocol to
+prescribed loads after every finished session. Coaches manage a roster, build
+blocks in a builder, assign them, and track adherence.
 
-First, run the development server:
+**Live:** https://mitora-weld.vercel.app
+
+## Stack
+
+- Next.js 16 (App Router, server actions, Turbopack) + React 19 + TypeScript
+- PostgreSQL via `pg` (Neon in production, Marketplace-provisioned through Vercel)
+- Cookie sessions with bcrypt password hashing (`mitora_session`, httpOnly, SameSite=Lax)
+- Zod validation on server actions and the set-log API
+- Hand-written CSS design system (no UI framework); fonts Archivo Black / Space Grotesk / JetBrains Mono
+
+## Features
+
+- **Today** — current block week, RIR target, session ledger, start/skip session
+- **Workout** — live set logging (`/api/log-set`), previous-exposure column, rest timer, PR toast, undo set, session notes, finish with progression applied
+- **Progression engine** — +1 step when every set hits rep max at target RIR, hold reps/load otherwise, −5% after two consecutive misses; final week is a deload (display −5%, no load change)
+- **Plan** — block library, block detail with weekly RIR curve, volume per muscle, builder, assign to any workspace member (retires prior active assignment in that workspace)
+- **Progress** — adherence stats, weekly hard-set volume per muscle, e1RM sparklines, session history
+- **Coach** — workspace roster with adherence, invite code, workspace create/join
+- **Auth** — register seeds a demo workspace, a 5-week Hypertrophy Block A with 22 built-in exercises, and three weeks of completed history (9 sessions, week 4 in progress); login/logout
+
+## Local development
+
+Requires Node 22+ and a PostgreSQL instance.
 
 ```bash
-npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
+npm install
+echo 'DATABASE_URL=postgresql://<user>@127.0.0.1:5432/mitora' > .env.local
+npm run db:migrate   # applies db/schema.sql idempotently
+npm run dev          # http://localhost:3000
 ```
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+The schema is also applied on server boot via `src/instrumentation.ts`
+(`ensureSchema`), and built-in exercises are seeded lazily.
 
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
+### Scripts
 
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
+| Command | Purpose |
+| --- | --- |
+| `npm run dev` | Dev server |
+| `npm run build` / `npm start` | Production build / serve |
+| `npm run lint` | ESLint |
+| `npm test` | Progression engine tests (`node --test`, 7 tests) |
+| `npm run db:migrate` | Apply `db/schema.sql` |
 
-## Learn More
+## Deploying
 
-To learn more about Next.js, take a look at the following resources:
+Production runs on Vercel with a Neon Postgres resource from the Vercel
+Marketplace (`DATABASE_URL` is injected into all environments).
 
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
+```bash
+vercel link
+vercel integration accept-terms neon --yes
+vercel integration add neon --name mitora-db
+vercel env pull --environment=production .env.prod.local
+node --env-file=.env.prod.local scripts/migrate.mjs
+vercel deploy --prod
+```
 
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
+`next.config.ts` traces `db/schema.sql` into the server bundles so runtime
+schema checks work in serverless functions. `/api/health` reports database
+connectivity.
 
-## Deploy on Vercel
+## Structure
 
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
-
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+- `db/schema.sql` — canonical schema
+- `scripts/migrate.mjs` — migration runner
+- `src/lib/db.ts` — pool, query helpers, transactions, `ensureSchema`
+- `src/lib/engine/` — pure progression engine and tests
+- `src/lib/{auth,actions,queries,seed,program,format}.ts` — data and server actions
+- `src/app/` — pages and route handlers
+- `src/app/globals.css` — design system

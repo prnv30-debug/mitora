@@ -1,0 +1,121 @@
+CREATE TABLE IF NOT EXISTS users (
+  id text PRIMARY KEY,
+  name text NOT NULL,
+  email text NOT NULL UNIQUE,
+  password_hash text NOT NULL,
+  created_at timestamptz NOT NULL DEFAULT now()
+);
+
+CREATE TABLE IF NOT EXISTS sessions_auth (
+  id text PRIMARY KEY,
+  user_id text NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  expires_at timestamptz NOT NULL,
+  created_at timestamptz NOT NULL DEFAULT now()
+);
+
+CREATE TABLE IF NOT EXISTS workspaces (
+  id text PRIMARY KEY,
+  name text NOT NULL,
+  owner_id text NOT NULL REFERENCES users(id),
+  invite_code text NOT NULL UNIQUE,
+  created_at timestamptz NOT NULL DEFAULT now()
+);
+
+CREATE TABLE IF NOT EXISTS memberships (
+  id text PRIMARY KEY,
+  workspace_id text NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
+  user_id text NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  role text NOT NULL CHECK (role IN ('coach','athlete')),
+  joined_at timestamptz NOT NULL DEFAULT now(),
+  UNIQUE (workspace_id, user_id)
+);
+
+CREATE TABLE IF NOT EXISTS exercises (
+  id text PRIMARY KEY,
+  workspace_id text REFERENCES workspaces(id) ON DELETE CASCADE,
+  name text NOT NULL,
+  primary_muscles jsonb NOT NULL,
+  secondary_muscles jsonb NOT NULL,
+  equipment text NOT NULL,
+  is_builtin boolean NOT NULL DEFAULT false
+);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_exercises_builtin_name ON exercises (lower(name)) WHERE is_builtin;
+
+CREATE TABLE IF NOT EXISTS mesocycles (
+  id text PRIMARY KEY,
+  workspace_id text NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
+  name text NOT NULL,
+  weeks integer NOT NULL,
+  goal text NOT NULL DEFAULT 'hypertrophy',
+  created_by text NOT NULL REFERENCES users(id),
+  created_at timestamptz NOT NULL DEFAULT now()
+);
+
+CREATE TABLE IF NOT EXISTS days (
+  id text PRIMARY KEY,
+  mesocycle_id text NOT NULL REFERENCES mesocycles(id) ON DELETE CASCADE,
+  name text NOT NULL,
+  order_index integer NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS prescriptions (
+  id text PRIMARY KEY,
+  day_id text NOT NULL REFERENCES days(id) ON DELETE CASCADE,
+  exercise_id text NOT NULL REFERENCES exercises(id),
+  order_index integer NOT NULL,
+  sets integer NOT NULL,
+  rep_min integer NOT NULL,
+  rep_max integer NOT NULL,
+  rir_by_week jsonb NOT NULL,
+  load_kg double precision NOT NULL,
+  step_kg double precision NOT NULL,
+  rest_sec integer NOT NULL,
+  notes text
+);
+
+CREATE TABLE IF NOT EXISTS assignments (
+  id text PRIMARY KEY,
+  mesocycle_id text NOT NULL REFERENCES mesocycles(id) ON DELETE CASCADE,
+  athlete_id text NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  start_date date NOT NULL,
+  active boolean NOT NULL DEFAULT true,
+  created_at timestamptz NOT NULL DEFAULT now()
+);
+
+CREATE TABLE IF NOT EXISTS workout_sessions (
+  id text PRIMARY KEY,
+  assignment_id text NOT NULL REFERENCES assignments(id) ON DELETE CASCADE,
+  athlete_id text NOT NULL REFERENCES users(id),
+  mesocycle_id text NOT NULL REFERENCES mesocycles(id) ON DELETE CASCADE,
+  week integer NOT NULL,
+  day_id text NOT NULL REFERENCES days(id),
+  date date NOT NULL,
+  status text NOT NULL DEFAULT 'planned' CHECK (status IN ('planned','in_progress','done','skipped')),
+  note text,
+  started_at timestamptz,
+  finished_at timestamptz
+);
+
+CREATE TABLE IF NOT EXISTS set_logs (
+  id text PRIMARY KEY,
+  session_id text NOT NULL REFERENCES workout_sessions(id) ON DELETE CASCADE,
+  prescription_id text NOT NULL REFERENCES prescriptions(id),
+  exercise_id text NOT NULL REFERENCES exercises(id),
+  set_index integer NOT NULL,
+  weight_kg double precision NOT NULL,
+  reps integer NOT NULL,
+  rir integer NOT NULL,
+  completed boolean NOT NULL DEFAULT true,
+  pain text NOT NULL DEFAULT 'none',
+  logged_at timestamptz NOT NULL DEFAULT now(),
+  UNIQUE (session_id, prescription_id, set_index)
+);
+
+CREATE INDEX IF NOT EXISTS idx_memberships_user ON memberships(user_id);
+CREATE INDEX IF NOT EXISTS idx_sessions_auth_user ON sessions_auth(user_id);
+CREATE INDEX IF NOT EXISTS idx_days_meso ON days(mesocycle_id);
+CREATE INDEX IF NOT EXISTS idx_rx_day ON prescriptions(day_id);
+CREATE INDEX IF NOT EXISTS idx_assign_athlete ON assignments(athlete_id, active);
+CREATE INDEX IF NOT EXISTS idx_ws_athlete_date ON workout_sessions(athlete_id, date);
+CREATE INDEX IF NOT EXISTS idx_setlogs_session ON set_logs(session_id);
+CREATE INDEX IF NOT EXISTS idx_setlogs_prescription ON set_logs(prescription_id);
