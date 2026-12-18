@@ -17,6 +17,7 @@ export async function verifyPassword(password: string, hash: string): Promise<bo
 }
 
 export async function createSession(userId: string): Promise<void> {
+  await queryRun('DELETE FROM sessions_auth WHERE expires_at < now()');
   const id = uid('sess');
   const expires = new Date(Date.now() + SESSION_DAYS * 86400000);
   await queryRun('INSERT INTO sessions_auth (id,user_id,expires_at) VALUES ($1,$2,$3)', [id, userId, expires]);

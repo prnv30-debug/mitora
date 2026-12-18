@@ -12,6 +12,7 @@ const nav = [
   { href: '/plan', label: 'Plan' },
   { href: '/progress', label: 'Progress' },
   { href: '/coach', label: 'Coach' },
+  { href: '/settings', label: 'Settings' },
 ] as const;
 
 const icons: Record<string, React.ReactNode> = {
@@ -39,6 +40,12 @@ const icons: Record<string, React.ReactNode> = {
       <path d="M17 4.5a3 3 0 0 1 0 7M19 14.5c1.8 1 3 2.9 3 5.5" />
     </svg>
   ),
+  '/settings': (
+    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" aria-hidden="true">
+      <circle cx="12" cy="12" r="3" />
+      <path d="M19.4 15a1.7 1.7 0 0 0 .34 1.87l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.7 1.7 0 0 0-1.87-.34 1.7 1.7 0 0 0-1 1.55V21a2 2 0 1 1-4 0v-.09a1.7 1.7 0 0 0-1.11-1.55 1.7 1.7 0 0 0-1.87.34l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.7 1.7 0 0 0 .34-1.87 1.7 1.7 0 0 0-1.55-1H3a2 2 0 1 1 0-4h.09a1.7 1.7 0 0 0 1.55-1.11 1.7 1.7 0 0 0-.34-1.87l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.7 1.7 0 0 0 1.87.34h.08a1.7 1.7 0 0 0 1-1.55V3a2 2 0 1 1 4 0v.09a1.7 1.7 0 0 0 1 1.55 1.7 1.7 0 0 0 1.87-.34l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.7 1.7 0 0 0-.34 1.87v.08a1.7 1.7 0 0 0 1.55 1H21a2 2 0 1 1 0 4h-.09a1.7 1.7 0 0 0-1.51 1z" />
+    </svg>
+  ),
 };
 
 export async function AppShell({
@@ -46,7 +53,7 @@ export async function AppShell({
   active,
 }: {
   children: React.ReactNode;
-  active: '/today' | '/plan' | '/progress' | '/coach';
+  active: '/today' | '/plan' | '/progress' | '/coach' | '/settings';
 }) {
   const user = await getAuthUser();
   if (!user) redirect('/login');

@@ -1,0 +1,56 @@
+import { NextResponse } from 'next/server';
+import { getAuthUser } from '@/lib/auth';
+import { query } from '@/lib/db';
+
+export const dynamic = 'force-dynamic';
+
+function csvCell(v: unknown): string {
+  const s = v == null ? '' : String(v);
+  return /[",\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+}
+
+export async function GET() {
+  const user = await getAuthUser();
+  if (!user) {
+    return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+  }
+  const rows = await query<{
+    date: string;
+    week: number;
+    day: string;
+    exercise: string;
+    set_index: number;
+    weight_kg: number;
+    reps: number;
+    rir: number;
+    completed: boolean;
+    note: string | null;
+  }>(
+    `SELECT s.date, s.week, d.name AS day, e.name AS exercise, l.set_index,
+            l.weight_kg, l.reps, l.rir, l.completed, s.note
+     FROM set_logs l
+     JOIN workout_sessions s ON s.id = l.session_id
+     JOIN days d ON d.id = s.day_id
+     JOIN prescriptions p ON p.id = l.prescription_id
+     JOIN exercises e ON e.id = l.exercise_id
+     WHERE s.athlete_id = $1
+     ORDER BY s.date, p.order_index, l.set_index`,
+    [user.id],
+  );
+  const lines = ['date,week,day,exercise,set,weight_kg,reps,rir,completed,session_note'];
+  for (const r of rows) {
+    lines.push(
+      [r.date, r.week, r.day, r.exercise, r.set_index + 1, r.weight_kg, r.reps, r.rir, r.completed, r.note ?? '']
+        .map(csvCell)
+        .join(','),
+    );
+  }
+  const filename = `mitora-sets-${new Date().toISOString().slice(0, 10)}.csv`;
+  return new NextResponse(lines.join('\r\n') + '\r\n', {
+    headers: {
+      'Content-Type': 'text/csv; charset=utf-8',
+      'Content-Disposition': `attachment; filename="${filename}"`,
+      'Cache-Control': 'no-store',
+    },
+  });
+}

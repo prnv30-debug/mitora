@@ -1,8 +1,15 @@
+import type { Metadata } from 'next';
 import Link from 'next/link';
 import { redirect } from 'next/navigation';
 import { getAuthUser } from '@/lib/auth';
 import { WHATSAPP_URL } from '@/lib/contact';
 import { LoginForm } from './login-form';
+
+export const metadata: Metadata = {
+  title: 'Sign in',
+  description: 'Sign in to your Mitora training ledger.',
+  alternates: { canonical: '/login' },
+};
 
 export default async function LoginPage() {
   const user = await getAuthUser();
@@ -51,6 +58,10 @@ export default async function LoginPage() {
           <p className="hint" style={{ marginTop: 14 }}>
             New accounts open with a 5-week push / pull / legs block and three
             weeks of completed history already in the ledger.
+          </p>
+          <p className="auth-legal">
+            By signing in you agree to the <Link href="/terms">Terms</Link> and{' '}
+            <Link href="/privacy">Privacy Policy</Link>.
           </p>
           <p className="auth-dev">
             Developed by{' '}

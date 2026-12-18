@@ -3,11 +3,12 @@
 import { redirect } from 'next/navigation';
 import { revalidatePath } from 'next/cache';
 import { z } from 'zod';
-import { query, queryOne, queryRun, uid, todayDate, inviteCode } from './db';
+import { query, queryOne, queryRun, withTx, uid, todayDate, inviteCode } from './db';
 import { createSession, destroySession, getAuthUser, hashPassword, verifyPassword } from './auth';
 import { ensureBuiltinExercises, seedDemoWorkspace } from './seed';
 import { computeProgression, roundLoad } from './engine/progression';
 import { getLastSessionSetsForPrescription } from './queries';
+import { clientIp, rateLimit } from './rate-limit';
 
 export type ActionState = { error?: string; ok?: boolean };
 
@@ -15,6 +16,10 @@ const emailSchema = z.string().email().transform((v) => v.toLowerCase().trim());
 const passwordSchema = z.string().min(8, 'Password must be at least 8 characters.');
 
 export async function registerAction(_prev: ActionState, formData: FormData): Promise<ActionState> {
+  const rl = rateLimit(`register:${await clientIp()}`, 6, 60 * 60 * 1000);
+  if (!rl.ok) {
+    return { error: `Too many sign-up attempts. Try again in ${Math.ceil(rl.retryInSec / 60)} min.` };
+  }
   const name = String(formData.get('name') ?? '').trim();
   const emailRaw = String(formData.get('email') ?? '');
   const passwordRaw = String(formData.get('password') ?? '');
@@ -43,6 +48,10 @@ export async function loginAction(_prev: ActionState, formData: FormData): Promi
   const emailParsed = emailSchema.safeParse(String(formData.get('email') ?? ''));
   const password = String(formData.get('password') ?? '');
   if (!emailParsed.success) return { error: 'Enter a valid email.' };
+  const rl = rateLimit(`login:${await clientIp()}:${emailParsed.data}`, 8, 10 * 60 * 1000);
+  if (!rl.ok) {
+    return { error: `Too many attempts. Try again in ${Math.ceil(rl.retryInSec / 60)} min.` };
+  }
   const row = await queryOne<{ id: string; password_hash: string }>(
     'SELECT id, password_hash FROM users WHERE email = $1',
     [emailParsed.data],
@@ -400,4 +409,29 @@ export async function updateLoadAction(formData: FormData): Promise<void> {
   await queryRun('UPDATE prescriptions SET load_kg = $1 WHERE id = $2', [newLoad, prescriptionId]);
   revalidatePath('/plan');
   revalidatePath('/today');
+}
+
+export async function deleteAccountAction(_prev: ActionState, formData: FormData): Promise<ActionState> {
+  const user = await getAuthUser();
+  if (!user) redirect('/login');
+  const confirm = String(formData.get('confirm') ?? '').trim().toLowerCase();
+  if (confirm !== user.email.toLowerCase()) {
+    return { error: 'Type the email on your account exactly to confirm.' };
+  }
+  await withTx(async (client) => {
+    await client.query('DELETE FROM workout_sessions WHERE athlete_id = $1', [user.id]);
+    await client.query('DELETE FROM assignments WHERE athlete_id = $1', [user.id]);
+    await client.query(
+      `UPDATE mesocycles m SET created_by = w.owner_id
+       FROM workspaces w
+       WHERE w.id = m.workspace_id AND m.created_by = $1 AND w.owner_id <> $1`,
+      [user.id],
+    );
+    await client.query('DELETE FROM workspaces WHERE owner_id = $1', [user.id]);
+    await client.query('DELETE FROM memberships WHERE user_id = $1', [user.id]);
+    await client.query('DELETE FROM sessions_auth WHERE user_id = $1', [user.id]);
+    await client.query('DELETE FROM users WHERE id = $1', [user.id]);
+  });
+  await destroySession();
+  redirect('/?deleted=1');
 }

@@ -72,6 +72,7 @@ export async function ensureSchema(): Promise<void> {
       await withTx(async (client) => {
         await client.query('SELECT pg_advisory_xact_lock(727001)');
         await client.query(sql);
+        await client.query('DELETE FROM sessions_auth WHERE expires_at < now()');
       });
     })().catch((err) => {
       globalThis.__mitoraSchemaReady = undefined;

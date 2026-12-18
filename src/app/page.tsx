@@ -41,9 +41,14 @@ const rules = [
   { k: 'Deload', t: 'Rebuild', d: 'The final week drops 5% and parks RIR at 3–4. Recover, then start the next block from the new baseline.' },
 ];
 
-export default async function Home() {
+export default async function Home({
+  searchParams,
+}: {
+  searchParams: Promise<{ deleted?: string }>;
+}) {
   const user = await getAuthUser();
   if (user) redirect('/today');
+  const { deleted } = await searchParams;
 
   return (
     <div className="landing">
@@ -67,6 +72,11 @@ export default async function Home() {
       </header>
 
       <main id="main">
+        {deleted === '1' && (
+          <div className="lp-notice" role="status">
+            Your account and training data were deleted. Thanks for training with Mitora.
+          </div>
+        )}
         <section className="lp-hero">
           <div className="lp-hero-copy">
             <p className="eyebrow">Volume · RIR · Double progression</p>
@@ -261,6 +271,8 @@ export default async function Home() {
           <a href="#protocol">Protocol</a>
           <a href="#receipts">Receipts</a>
           <a href="#ledger">Ledger</a>
+          <Link href="/privacy">Privacy</Link>
+          <Link href="/terms">Terms</Link>
           <Link href="/login">Sign in</Link>
         </nav>
         <span>
