@@ -82,11 +82,15 @@ SEO: `metadataBase` comes from `NEXT_PUBLIC_SITE_URL`, falling back to
 
 ## CI
 
-`.github/workflows/ci.yml` runs on pushes to `main` and pull requests against a
-Postgres 17 service container: `npm ci`, `npm audit --omit=dev --audit-level=high`,
-lint, unit tests, `db:migrate`, and production build. Actions are pinned by SHA and
-the workflow runs with a read-only token (`permissions: contents: read`). A separate scheduled
-`Uptime check` workflow monitors production health and security headers.
+`.github/workflows/ci.yml` runs on pull requests and pushes against a Postgres 17
+service container: `npm ci`, `npm audit --omit=dev --audit-level=high`, lint, unit
+tests, `db:migrate`, production build, the security E2E and the CSP/browser check.
+`main` is protected by a ruleset: pull request required, the up-to-date `check`
+status required, squash merges only, no force pushes or deletions. Actions are
+pinned by SHA, workflows run with a read-only token (`permissions: contents: read`),
+and the public repository has secret scanning with push protection and private
+vulnerability reporting enabled. A separate scheduled `Uptime check` workflow
+monitors production health and security headers.
 
 ## Security
 
@@ -97,7 +101,7 @@ Security reports: see [SECURITY.md](SECURITY.md) or the WhatsApp link in the app
 - **Rate limiting** — atomic Postgres upsert (`rate_limits`, hashed keys) on register, login (IP + account + pair), invite joins, block building, assignment, set logging, export and account deletion; per-instance memory fallback if the DB is unreachable
 - **Headers & CSP** — nonce-based `script-src 'strict-dynamic'` CSP generated per request in `src/proxy.ts`; HSTS, frame denial, nosniff, COOP/CORP, referrer and permissions policies in `next.config.ts`
 - **API hardening** — `/api/log-set` checks Origin/`Sec-Fetch-Site` and JSON content type, verifies prescription ownership, caps `setIndex` to the prescribed sets and rejects edits to finished sessions; export neutralises CSV formula injection
-- **Supply chain** — Dependabot for npm and GitHub Actions, pinned Action SHAs, read-only CI token, `npm audit --omit=dev` in CI (`0 vulnerabilities`)
+- **Supply chain** — Dependabot for npm and GitHub Actions, pinned Action SHAs with repository-enforced SHA pinning, read-only CI token, `npm audit --omit=dev` in CI (`0 vulnerabilities`), secret scanning + push protection, private vulnerability reporting, and a protected `main` branch
 - **Regression tests** — `scripts/security-e2e.mjs` (57 checks for auth, IDOR/roles, rate limits, API origin/content checks, export safety, account deletion) and `scripts/csp-check.mjs` (headers, nonce coverage, hydration/console in headless Chrome) run in CI
 
 Operational notes: secrets stay in Vercel env vars (`.env*` is gitignored); rotate `DATABASE_URL` if it ever leaks. See [RUNBOOK.md](RUNBOOK.md) for deploy, rollback, backup/restore, credential rotation and incident procedures. Password reset, email verification, 2FA, Neon PITR retention and error monitoring require external providers/account actions.
