@@ -8,7 +8,9 @@
     "start": "next start",
     "lint": "eslint",
     "db:migrate": "node scripts/migrate.mjs",
-    "test": "node --test src/lib/engine/progression.test.ts"
+    "test": "node --test src/lib/engine/progression.test.ts",
+    "test:security": "node scripts/security-e2e.mjs",
+    "test:csp": "node scripts/csp-check.mjs"
   },
   "dependencies": {
     "@vercel/speed-insights": "^2.1.1",
