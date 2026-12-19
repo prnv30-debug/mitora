@@ -25,8 +25,8 @@ blocks in a builder, assign them, and track adherence.
 - **Progress** — adherence stats, weekly hard-set volume per muscle, e1RM sparklines, session history
 - **Coach** — workspace roster with adherence, invite code, workspace create/join
 - **Landing** — dark performance-console story page with sample ledger, protocol rules, receipts, and sample table
-- **Auth** — register seeds a demo workspace, a 5-week Hypertrophy Block A with 22 built-in exercises, and three weeks of completed history (9 sessions, week 4 in progress); passwords require 10+ characters and reject common choices; login/logout is rate limited per IP, account and pair
-- **Settings** — profile summary, CSV export of every logged set (`/api/export`), self-serve account deletion confirmed by email and current password (removes owned workspaces and all user data)
+- **Auth** — register seeds a demo workspace, a 5-week Hypertrophy Block A with 22 built-in exercises, and three weeks of completed history (9 sessions, week 4 in progress); passwords require 10+ characters and reject common choices; login/logout is rate limited per IP, account and pair; optional email verification (24-hour single-use link) and password reset (30-minute single-use link, invalidates all sessions) activate when an email provider is configured
+- **Settings** — profile summary with email verification status and resend, CSV export of every logged set (`/api/export`), self-serve account deletion confirmed by email and current password (removes owned workspaces and all user data)
 - **Legal** — privacy policy and terms of use, linked from landing, auth, and footers
 
 ## Local development
@@ -43,6 +43,27 @@ npm run dev          # http://localhost:3000
 The schema is also applied on server boot via `src/instrumentation.ts`
 (`ensureSchema`), and built-in exercises are seeded lazily.
 
+### Email delivery (optional)
+
+Password reset and email verification UI stays hidden until an email provider is
+configured. Set these server-only variables locally or in Vercel, then redeploy:
+
+| Variable | Notes |
+| --- | --- |
+| `EMAIL_PROVIDER` | `resend` or `brevo` (optional if exactly one provider key is set) |
+| `RESEND_API_KEY` or `BREVO_API_KEY` | Provider API key; never commit it |
+| `EMAIL_FROM` | Bare, provider-verified sender address, e.g. `you@gmail.com` |
+| `EMAIL_FROM_NAME` | Optional display name, default `Mitora` |
+| `EMAIL_SITE_URL` | Optional canonical app URL for links; defaults to `SITE_URL` |
+
+Resend's shared `onboarding@resend.dev` sender only delivers to the Resend
+account owner until a domain is verified; arbitrary recipients require a
+verified domain. Brevo's free tier supports verifying a single sender address.
+When configured, new accounts require verification, password recovery is shown
+on `/login`, and existing accounts can verify from Settings. Auth tokens are
+random 256-bit values stored only as SHA-256 hashes, single-use, and expire in
+30 minutes (reset) or 24 hours (verification).
+
 ### Scripts
 
 | Command | Purpose |
@@ -52,7 +73,8 @@ The schema is also applied on server boot via `src/instrumentation.ts`
 | `npm run lint` | ESLint |
 | `npm test` | Progression engine tests (`node --test`, 7 tests) |
 | `npm run test:security` | 57-check security E2E against a local server (destructive, localhost only) |
-| `npm run test:csp` | Header/CSP/nonce checks plus headless Chrome hydration and console check |
+| `npm run test:csp` | 54-check header/CSP/nonce plus headless Chrome hydration and console check |
+| `npm run test:email` | 45-check email auth E2E on an isolated local server with a mocked Resend API (requires `npm run build`; local DB only) |
 | `npm run db:migrate` | Apply `db/schema.sql` |
 
 ## Deploying
@@ -84,7 +106,8 @@ SEO: `metadataBase` comes from `NEXT_PUBLIC_SITE_URL`, falling back to
 
 `.github/workflows/ci.yml` runs on pull requests and pushes against a Postgres 17
 service container: `npm ci`, `npm audit --omit=dev --audit-level=high`, lint, unit
-tests, `db:migrate`, production build, the security E2E and the CSP/browser check.
+tests, `db:migrate`, production build, the security E2E, the CSP/browser check,
+and the email auth E2E (which starts its own server and mock email endpoint).
 `main` is protected by a ruleset: pull request required, the up-to-date `check`
 status required, squash merges only, no force pushes or deletions. Actions are
 pinned by SHA, workflows run with a read-only token (`permissions: contents: read`),
@@ -98,24 +121,25 @@ Security reports: see [SECURITY.md](SECURITY.md) or the WhatsApp link in the app
 
 - **Access control** — every workspace, block, assignment, session, set and export query is scoped to the signed-in user's membership or athlete id; role checks require `coach` for building/assigning blocks and hide emails/invite codes from athletes
 - **Sessions & passwords** — bcrypt cost 12, dummy-hash comparison for unknown emails (no timing enumeration), session rotation on login, httpOnly/Secure/SameSite=Lax cookie, expired-session cleanup
-- **Rate limiting** — atomic Postgres upsert (`rate_limits`, hashed keys) on register, login (IP + account + pair), invite joins, block building, assignment, set logging, export and account deletion; per-instance memory fallback if the DB is unreachable
+- **Rate limiting** — atomic Postgres upsert (`rate_limits`, hashed keys) on register, login (IP + account + pair), password-reset requests (IP + email), reset/verification consumption and resends, invite joins, block building, assignment, set logging, export and account deletion; per-instance memory fallback if the DB is unreachable
+- **Email auth** — optional Resend/Brevo delivery; 256-bit reset/verification tokens stored only as SHA-256 hashes, single-use and expiring (30 min / 24 h); reset links require POST confirmation, invalidate every session, and mark email ownership verified; reset requests return a generic response; verification resends are rate limited; templates HTML-escape user names
 - **Headers & CSP** — nonce-based `script-src 'strict-dynamic'` CSP generated per request in `src/proxy.ts`; HSTS, frame denial, nosniff, COOP/CORP, referrer and permissions policies in `next.config.ts`
 - **API hardening** — `/api/log-set` checks Origin/`Sec-Fetch-Site` and JSON content type, verifies prescription ownership, caps `setIndex` to the prescribed sets and rejects edits to finished sessions; export neutralises CSV formula injection
 - **Supply chain** — Dependabot for npm and GitHub Actions, pinned Action SHAs with repository-enforced SHA pinning, read-only CI token, `npm audit --omit=dev` in CI (`0 vulnerabilities`), secret scanning + push protection, private vulnerability reporting, and a protected `main` branch
-- **Regression tests** — `scripts/security-e2e.mjs` (57 checks for auth, IDOR/roles, rate limits, API origin/content checks, export safety, account deletion) and `scripts/csp-check.mjs` (headers, nonce coverage, hydration/console in headless Chrome) run in CI
+- **Regression tests** — `scripts/security-e2e.mjs` (57 checks for auth, IDOR/roles, rate limits, API origin/content checks, export safety, account deletion), `scripts/email-e2e.mjs` (45 checks for reset/verification tokens, single-use/expiry, delivery, escaping, resend/session revocation), and `scripts/csp-check.mjs` (54 header/nonce checks plus hydration/console checks across the auth pages in headless Chrome) all run in CI
 
-Operational notes: secrets stay in Vercel env vars (`.env*` is gitignored); rotate `DATABASE_URL` if it ever leaks. See [RUNBOOK.md](RUNBOOK.md) for deploy, rollback, backup/restore, credential rotation and incident procedures. Neon Free includes automatic 6-hour instant restore (longer windows are paid); manual `pg_dump` backups and restore drills are documented in the runbook. Password reset, email verification, 2FA and error monitoring require external providers/account actions.
+Operational notes: secrets stay in Vercel env vars (`.env*` is gitignored); rotate `DATABASE_URL` or email provider keys if they ever leak. See [RUNBOOK.md](RUNBOOK.md) for deploy, rollback, backup/restore, credential rotation and incident procedures. Neon Free includes automatic 6-hour instant restore (longer windows are paid); manual `pg_dump` backups and restore drills are documented in the runbook. Password reset and email verification are implemented and activate once email delivery is configured; 2FA and error monitoring still require external account actions.
 
 ## Structure
 
 - `db/schema.sql` — canonical schema
 - `scripts/migrate.mjs` — migration runner
-- `scripts/security-e2e.mjs`, `scripts/csp-check.mjs` — security regression suites
+- `scripts/security-e2e.mjs`, `scripts/email-e2e.mjs`, `scripts/csp-check.mjs` — security, email auth, and CSP regression suites
 - `RUNBOOK.md` — deploy/rollback, backup/restore, secrets rotation, incident checklist
 - `src/lib/db.ts` — pool, query helpers, transactions, `ensureSchema`
 - `src/lib/engine/` — pure progression engine and tests
-- `src/lib/{auth,actions,queries,seed,program,format,rate-limit,contact,site}.ts` — data, server actions, helpers
+- `src/lib/{auth,actions,queries,seed,program,format,rate-limit,contact,site,email,email-auth}.ts` — data, server actions, helpers
 - `src/proxy.ts` — per-request CSP nonce
-- `src/app/` — pages, legal pages, OG/robots/sitemap, and route handlers (`api/{log-set,health,export}`)
+- `src/app/` — pages (including forgot/reset password and verify email), legal pages, OG/robots/sitemap, and route handlers (`api/{log-set,health,export}`)
 - `src/app/globals.css` — design system (app, landing `.lp-*`, legal)
 - `src/components/` — shell, legal layout

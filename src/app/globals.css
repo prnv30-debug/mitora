@@ -855,12 +855,48 @@ p {
   padding: 10px 12px;
   font-size: 13px;
 }
+.banner-error a {
+  color: inherit;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
 .banner-ok {
   border: 1px solid rgba(216, 255, 62, 0.35);
   background: var(--volt-soft);
   color: #e7ffa6;
   padding: 10px 12px;
   font-size: 13px;
+}
+.verify-banner {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 18px;
+  padding: 10px 12px;
+  border: 1px solid rgba(216, 255, 62, 0.35);
+  background: var(--volt-soft);
+  color: #e7ffa6;
+  font-size: 12px;
+  line-height: 1.5;
+}
+.verify-banner strong {
+  font-weight: 600;
+  word-break: break-all;
+}
+.verify-banner a {
+  color: var(--volt);
+  font-family: var(--font-mono);
+  font-size: 10px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  white-space: nowrap;
+}
+.verify-banner a:hover {
+  color: var(--ink);
 }
 
 /* ---------- chips ---------- */

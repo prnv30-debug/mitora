@@ -4,6 +4,7 @@ import { getAuthUser } from '@/lib/auth';
 import { getWorkspacesForUser } from '@/lib/queries';
 import { ensureBuiltinExercises } from '@/lib/seed';
 import { logoutAction } from '@/lib/actions';
+import { isEmailConfigured } from '@/lib/email';
 import { initials } from '@/lib/format';
 import { WHATSAPP_URL } from '@/lib/contact';
 
@@ -61,6 +62,8 @@ export async function AppShell({
   const workspaces = await getWorkspacesForUser(user.id);
   const ws = workspaces[0] ?? null;
   const edition = new Date().toISOString().slice(0, 7).replace('-', '.');
+  const needsVerification =
+    user.emailVerificationRequired && !user.emailVerified && isEmailConfigured();
 
   return (
     <div className="shell">
@@ -134,7 +137,18 @@ export async function AppShell({
           </div>
         </div>
 
-        <main id="main" className="page">{children}</main>
+        <main id="main" className="page">
+          {needsVerification && (
+            <div className="verify-banner" role="status">
+              <span>
+                Verify your email to finish setting up your account. We sent a
+                link to <strong>{user.email}</strong>.
+              </span>
+              <Link href="/settings">Resend link</Link>
+            </div>
+          )}
+          {children}
+        </main>
 
         <nav className="mobile-nav mobile-only" aria-label="Primary">
           {nav.map((item) => (

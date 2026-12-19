@@ -59,6 +59,8 @@ jobs:
           curl -fsS "$BASE/api/health" >/dev/null
           npm run test:security
           npm run test:csp
+      - name: Email auth E2E
+        run: npm run test:email
       - name: Server log on failure
         if: failure()
         run: tail -n 100 /tmp/mitora-server.log || true
