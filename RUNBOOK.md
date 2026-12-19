@@ -85,6 +85,10 @@ CI runs all of the above on every push and PR. `test:csp` skips the browser half
 4. Deploy through green CI and re-run health/header checks.
 5. If personal data was accessed or destroyed, follow the Privacy Policy and notify affected users as required.
 
+## Free monitoring
+
+`.github/workflows/uptime.yml` runs every 30 minutes (and on demand) against production: `/api/health`, CSP/HSTS/frame/nosniff headers, and `security.txt`. A failed run notifies the repository owner through GitHub Actions; there are no external monitoring accounts or secrets. Application exception monitoring still needs a Sentry DSN or similar provider.
+
 ## Manual hardening still owned by the account holder
 
 - Enable 2FA on GitHub, Vercel, and Neon; use GitHub Pro (or make the repo public) if branch protection is required.
