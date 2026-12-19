@@ -11,7 +11,13 @@ const SESSION_DAYS = 30;
 export const DUMMY_PASSWORD_HASH =
   '$2b$12$Zu0e4faVaOT3QIpTNt6aUexjFFcqQYFNNcr77LBJgxI5bD.mqhjui';
 
-export type AuthUser = { id: string; name: string; email: string };
+export type AuthUser = {
+  id: string;
+  name: string;
+  email: string;
+  emailVerified: boolean;
+  emailVerificationRequired: boolean;
+};
 
 export async function hashPassword(password: string): Promise<string> {
   return bcrypt.hash(password, 12);
@@ -57,8 +63,17 @@ export async function getAuthUser(): Promise<AuthUser | null> {
   const jar = await cookies();
   const token = jar.get(COOKIE)?.value;
   if (!token) return null;
-  const row = await queryOne<{ id: string; name: string; email: string; expires_at: Date }>(
-    `SELECT u.id, u.name, u.email, s.expires_at
+  const row = await queryOne<{
+    id: string;
+    name: string;
+    email: string;
+    expires_at: Date;
+    email_verified: boolean;
+    email_verification_required: boolean;
+  }>(
+    `SELECT u.id, u.name, u.email, s.expires_at,
+       (u.email_verified_at IS NOT NULL) AS email_verified,
+       u.email_verification_required
      FROM sessions_auth s JOIN users u ON u.id = s.user_id
      WHERE s.id = $1`,
     [token],
@@ -68,7 +83,13 @@ export async function getAuthUser(): Promise<AuthUser | null> {
     await queryRun('DELETE FROM sessions_auth WHERE id = $1', [token]);
     return null;
   }
-  return { id: row.id, name: row.name, email: row.email };
+  return {
+    id: row.id,
+    name: row.name,
+    email: row.email,
+    emailVerified: row.email_verified,
+    emailVerificationRequired: row.email_verification_required,
+  };
 }
 
 export async function requireUser(): Promise<AuthUser> {

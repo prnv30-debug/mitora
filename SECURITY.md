@@ -35,8 +35,12 @@ as practical, and credit reporters who want it. There is no paid bounty.
 - Server-side ownership and role checks on every workspace, block, session and
   set operation (athletes cannot build or assign blocks)
 - HttpOnly, SameSite=Lax, Secure session cookies; bcrypt (cost 12) passwords
-- Database-backed rate limits on login, registration, invite joins, set
-  logging, and exports (hashed keys)
+- Database-backed rate limits on login, registration, password-reset
+  requests/consumption, verification resends, invite joins, set logging, and
+  exports (hashed keys)
+- Password-reset and email-verification links use random 256-bit tokens stored
+  only as SHA-256 hashes, expire after 30 minutes / 24 hours, are single-use
+  and only consumed by POST confirmation; password reset signs out every session
 - Nonce-based Content Security Policy with `strict-dynamic`, HSTS,
   frame denial, nosniff, COOP/CORP and permissions policy
 - Origin and content-type validation on mutating API routes

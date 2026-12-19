@@ -3,6 +3,7 @@ import Link from 'next/link';
 import { redirect } from 'next/navigation';
 import { getAuthUser } from '@/lib/auth';
 import { WHATSAPP_URL } from '@/lib/contact';
+import { isEmailConfigured } from '@/lib/email';
 import { LoginForm } from './login-form';
 
 export const metadata: Metadata = {
@@ -11,9 +12,15 @@ export const metadata: Metadata = {
   alternates: { canonical: '/login' },
 };
 
-export default async function LoginPage() {
+export default async function LoginPage({
+  searchParams,
+}: {
+  searchParams: Promise<{ reset?: string }>;
+}) {
   const user = await getAuthUser();
   if (user) redirect('/today');
+  const { reset } = await searchParams;
+  const canResetPassword = isEmailConfigured();
 
   return (
     <div className="auth">
@@ -51,7 +58,17 @@ export default async function LoginPage() {
           <p className="auth-kicker">Session access</p>
           <h2 className="auth-title">Sign in</h2>
           <p className="auth-sub">Continue your current block.</p>
+          {reset === '1' && (
+            <div className="banner-ok" role="status" style={{ marginBottom: 16 }}>
+              Password updated. Sign in with your new password.
+            </div>
+          )}
           <LoginForm />
+          {canResetPassword && (
+            <p className="hint" style={{ marginTop: 14 }}>
+              <Link href="/forgot-password" className="link">Forgot password?</Link>
+            </p>
+          )}
           <p className="auth-alt">
             New here? <Link href="/register">Create an account →</Link>
           </p>

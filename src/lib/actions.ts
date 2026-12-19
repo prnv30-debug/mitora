@@ -17,8 +17,15 @@ import { ensureBuiltinExercises, seedDemoWorkspace } from './seed';
 import { computeProgression, roundLoad } from './engine/progression';
 import { getLastSessionSetsForPrescription } from './queries';
 import { clientIp, rateLimitDb } from './rate-limit';
+import { isEmailConfigured } from './email';
+import {
+  hashAuthToken,
+  issueAuthToken,
+  sendPasswordResetEmail,
+  sendVerificationEmail,
+} from './email-auth';
 
-export type ActionState = { error?: string; ok?: boolean };
+export type ActionState = { error?: string; ok?: boolean; message?: string };
 
 const emailSchema = z
   .string()
@@ -40,6 +47,12 @@ const passwordSchema = z
   .refine((v) => !COMMON_PASSWORDS.has(v.toLowerCase()), 'That password is too common. Pick something unique.');
 
 const loginPasswordSchema = z.string().max(200);
+
+const authTokenSchema = z.string().min(20).max(200).regex(/^[A-Za-z0-9_-]+$/);
+
+const INVALID_RESET_LINK = 'This password reset link is invalid or has expired. Request a new one.';
+const INVALID_VERIFY_LINK =
+  'This verification link is invalid or has expired. Request a new one from Settings.';
 
 function cleanName(value: unknown, max: number): string {
   return String(value ?? '').replace(/\s+/g, ' ').trim().slice(0, max);
@@ -83,12 +96,163 @@ export async function registerAction(_prev: ActionState, formData: FormData): Pr
   await ensureBuiltinExercises();
   const userId = uid('usr');
   const passwordHash = await hashPassword(passParsed.data);
-  await queryRun('INSERT INTO users (id,name,email,password_hash) VALUES ($1,$2,$3,$4)', [
-    userId, name, email, passwordHash,
-  ]);
+  const verificationRequired = isEmailConfigured();
+  await queryRun(
+    'INSERT INTO users (id,name,email,password_hash,email_verification_required) VALUES ($1,$2,$3,$4,$5)',
+    [userId, name, email, passwordHash, verificationRequired],
+  );
   await seedDemoWorkspace(userId, name);
   await createSession(userId);
+  if (verificationRequired) {
+    try {
+      const token = await issueAuthToken(userId, 'verify');
+      const sent = await sendVerificationEmail({ name, email }, token);
+      if (!sent) console.error('[auth] verification email delivery failed');
+    } catch {
+      console.error('[auth] verification email setup failed');
+    }
+  }
   redirect('/today');
+}
+
+export async function requestPasswordResetAction(_prev: ActionState, formData: FormData): Promise<ActionState> {
+  if (!isEmailConfigured()) {
+    return { error: 'Password reset is not available right now.' };
+  }
+  const emailParsed = emailSchema.safeParse(String(formData.get('email') ?? ''));
+  if (!emailParsed.success) return { error: 'Enter a valid email address.' };
+  const email = emailParsed.data;
+  const ip = await clientIp();
+  const byIp = await rateLimitDb(`reset-request-ip:${ip}`, 5, 15 * 60);
+  const byEmail = await rateLimitDb(`reset-request-email:${email}`, 3, 15 * 60);
+  if (!byIp.ok || !byEmail.ok) {
+    const wait = Math.max(byIp.ok ? 0 : byIp.retryInSec, byEmail.ok ? 0 : byEmail.retryInSec);
+    return {
+      error: `Too many password reset requests. Try again in ${Math.max(1, Math.ceil(wait / 60))} min.`,
+    };
+  }
+
+  const row = await queryOne<{ id: string; name: string; email: string }>(
+    'SELECT id, name, email FROM users WHERE email = $1',
+    [email],
+  );
+  if (row) {
+    try {
+      const token = await issueAuthToken(row.id, 'reset');
+      const sent = await sendPasswordResetEmail({ name: row.name, email: row.email }, token);
+      if (!sent) console.error('[auth] password reset email delivery failed');
+    } catch {
+      console.error('[auth] password reset request failed');
+    }
+  }
+  return {
+    ok: true,
+    message: 'If an account exists for that email, a reset link is on its way. Check your inbox and spam folder.',
+  };
+}
+
+export async function resetPasswordAction(_prev: ActionState, formData: FormData): Promise<ActionState> {
+  const tokenParsed = authTokenSchema.safeParse(String(formData.get('token') ?? ''));
+  if (!tokenParsed.success) return { error: INVALID_RESET_LINK };
+  const passParsed = passwordSchema.safeParse(String(formData.get('password') ?? ''));
+  if (!passParsed.success) {
+    return { error: passParsed.error.issues[0]?.message ?? 'Invalid password.' };
+  }
+  if (String(formData.get('confirm') ?? '') !== passParsed.data) {
+    return { error: 'Passwords do not match.' };
+  }
+
+  const ip = await clientIp();
+  const rl = await rateLimitDb(`reset-consume:${ip}`, 10, 15 * 60);
+  if (!rl.ok) {
+    return { error: `Too many attempts. Try again in ${Math.max(1, Math.ceil(rl.retryInSec / 60))} min.` };
+  }
+  const tokenHash = hashAuthToken(tokenParsed.data);
+  const passwordHash = await hashPassword(passParsed.data);
+  const consumed = await withTx(async (client) => {
+    const token = await client.query<{ user_id: string }>(
+      `SELECT user_id FROM auth_tokens
+       WHERE token_hash = $1 AND purpose = 'reset' AND expires_at > now()
+       FOR UPDATE`,
+      [tokenHash],
+    );
+    const userId = token.rows[0]?.user_id;
+    if (!userId) return false;
+    const updated = await client.query(
+      `UPDATE users
+       SET password_hash = $1, email_verified_at = COALESCE(email_verified_at, now()),
+           email_verification_required = false
+       WHERE id = $2`,
+      [passwordHash, userId],
+    );
+    if (updated.rowCount !== 1) return false;
+    await client.query('DELETE FROM sessions_auth WHERE user_id = $1', [userId]);
+    await client.query('DELETE FROM auth_tokens WHERE user_id = $1', [userId]);
+    return true;
+  });
+  if (!consumed) return { error: INVALID_RESET_LINK };
+  await destroySession();
+  redirect('/login?reset=1');
+}
+
+export async function verifyEmailAction(_prev: ActionState, formData: FormData): Promise<ActionState> {
+  const tokenParsed = authTokenSchema.safeParse(String(formData.get('token') ?? ''));
+  if (!tokenParsed.success) return { error: INVALID_VERIFY_LINK };
+
+  const ip = await clientIp();
+  const rl = await rateLimitDb(`verify-consume:${ip}`, 20, 15 * 60);
+  if (!rl.ok) {
+    return { error: `Too many attempts. Try again in ${Math.max(1, Math.ceil(rl.retryInSec / 60))} min.` };
+  }
+  const tokenHash = hashAuthToken(tokenParsed.data);
+  const verified = await withTx(async (client) => {
+    const token = await client.query<{ user_id: string }>(
+      `SELECT user_id FROM auth_tokens
+       WHERE token_hash = $1 AND purpose = 'verify' AND expires_at > now()
+       FOR UPDATE`,
+      [tokenHash],
+    );
+    const userId = token.rows[0]?.user_id;
+    if (!userId) return false;
+    const updated = await client.query(
+      `UPDATE users
+       SET email_verified_at = COALESCE(email_verified_at, now()),
+           email_verification_required = false
+       WHERE id = $1`,
+      [userId],
+    );
+    if (updated.rowCount !== 1) return false;
+    await client.query("DELETE FROM auth_tokens WHERE user_id = $1 AND purpose = 'verify'", [userId]);
+    return true;
+  });
+  if (!verified) return { error: INVALID_VERIFY_LINK };
+  revalidatePath('/', 'layout');
+  redirect('/verify-email?done=1');
+}
+
+export async function resendVerificationAction(): Promise<ActionState> {
+  const user = await getAuthUser();
+  if (!user) redirect('/login');
+  if (!isEmailConfigured()) {
+    return { error: 'Email verification is not available right now.' };
+  }
+  if (user.emailVerified) return { ok: true, message: 'Your email is already verified.' };
+
+  const rl = await rateLimitDb(`verify-resend:${user.id}`, 3, 15 * 60);
+  if (!rl.ok) {
+    return {
+      error: `Too many verification emails requested. Try again in ${Math.max(1, Math.ceil(rl.retryInSec / 60))} min.`,
+    };
+  }
+  try {
+    const token = await issueAuthToken(user.id, 'verify');
+    const sent = await sendVerificationEmail({ name: user.name, email: user.email }, token);
+    if (!sent) return { error: 'We could not send the verification email. Try again shortly.' };
+  } catch {
+    console.error('[auth] verification resend failed');
+    return { error: 'We could not send the verification email. Try again shortly.' };
+  }
+  return { ok: true, message: 'Verification email sent. Check your inbox and spam folder.' };
 }
 
 export async function loginAction(_prev: ActionState, formData: FormData): Promise<ActionState> {

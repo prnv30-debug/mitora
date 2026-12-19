@@ -2,8 +2,10 @@ import type { Metadata } from 'next';
 import { AppShell } from '@/components/shell';
 import { requireUser } from '@/lib/auth';
 import { queryOne } from '@/lib/db';
+import { isEmailConfigured } from '@/lib/email';
 import { fmtDate } from '@/lib/format';
 import { DeleteAccountForm } from './delete-form';
+import { ResendVerificationForm } from './resend-verification-form';
 
 export const metadata: Metadata = {
   title: 'Settings',
@@ -12,6 +14,7 @@ export const metadata: Metadata = {
 
 export default async function SettingsPage() {
   const user = await requireUser();
+  const emailConfigured = isEmailConfigured();
   const info = await queryOne<{ created_at: string | Date; sessions: number; logs: number }>(
     `SELECT u.created_at,
        (SELECT count(*)::int FROM workout_sessions s WHERE s.athlete_id = u.id) AS sessions,
@@ -54,7 +57,13 @@ export default async function SettingsPage() {
           <div className="readout-cell">
             <div className="readout-k">Email</div>
             <div className="readout-v" style={{ fontSize: 16 }}>{user.email}</div>
-            <div className="readout-sub">Used only to sign in</div>
+            <div className="readout-sub">
+              {user.emailVerified
+                ? 'Verified'
+                : user.emailVerificationRequired
+                  ? 'Not verified — check your inbox'
+                  : 'Not verified'}
+            </div>
           </div>
           <div className="readout-cell">
             <div className="readout-k">Member since</div>
@@ -64,6 +73,16 @@ export default async function SettingsPage() {
             <div className="readout-sub">{info?.sessions ?? 0} sessions · {info?.logs ?? 0} sets</div>
           </div>
         </div>
+        {!user.emailVerified && emailConfigured && (
+          <>
+            <p className="hint" style={{ marginTop: 16 }}>
+              {user.emailVerificationRequired
+                ? 'We sent a verification link to your inbox. Didn\'t get it?'
+                : 'Send a one-time link to verify this email address.'}
+            </p>
+            <ResendVerificationForm />
+          </>
+        )}
       </section>
 
       <section className="sec" aria-labelledby="data-title">

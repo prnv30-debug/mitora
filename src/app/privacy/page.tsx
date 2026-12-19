@@ -11,7 +11,7 @@ export const metadata: Metadata = {
 export default function PrivacyPage() {
   return (
     <LegalLayout
-      kicker="Legal · Last updated 18 December 2026"
+      kicker="Legal · Last updated 20 December 2026"
       title="Privacy"
       accent="policy."
       lede="Mitora is a training ledger, not an ad network. This page says plainly what we store, why we store it, and how to get rid of it."
@@ -19,6 +19,7 @@ export default function PrivacyPage() {
       <h2>What we collect</h2>
       <ul>
         <li><strong>Account details</strong> — your name, email address, and a password hash (bcrypt; we never store your password).</li>
+        <li><strong>Email verification and reset tokens</strong> — random single-use tokens stored only as SHA-256 hashes with an expiry timestamp; deleted when used or expired.</li>
         <li><strong>Training data</strong> — workspaces, blocks, prescriptions, sessions, set logs, notes, and invite codes you create.</li>
         <li><strong>Session cookie</strong> — one essential <code>mitora_session</code> cookie that keeps you signed in for 30 days.</li>
         <li><strong>Server logs</strong> — standard request logs kept by our hosting provider for security and debugging.</li>
@@ -40,8 +41,11 @@ export default function PrivacyPage() {
       <h2>Where it lives</h2>
       <p>
         Data is stored in a managed PostgreSQL database (Neon) and served by
-        Vercel. These providers process data on our behalf. Connections to the
-        app are encrypted with HTTPS.
+        Vercel. These providers process data on our behalf. When email
+        verification or password reset is enabled, your email address and the
+        message content are also sent to our email delivery provider (Resend or
+        Brevo) solely to deliver that email. Connections to the app are
+        encrypted with HTTPS.
       </p>
 
       <h2>Who can see it</h2>

@@ -73,6 +73,7 @@ export async function ensureSchema(): Promise<void> {
         await client.query('SELECT pg_advisory_xact_lock(727001)');
         await client.query(sql);
         await client.query('DELETE FROM sessions_auth WHERE expires_at < now()');
+        await client.query('DELETE FROM auth_tokens WHERE expires_at < now()');
         await client.query("DELETE FROM rate_limits WHERE reset_at < now() - interval '1 day'");
       });
     })().catch((err) => {

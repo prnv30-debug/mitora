@@ -68,27 +68,48 @@ SELECT count(*) FROM workspaces;
 SELECT count(*) FROM rate_limits;
 ```
 
-Local test suites clean up their own `sec-e2e-%` users, owned workspaces, and local rate-limit rows. Destructive test scripts refuse any non-local `BASE`.
+Local test suites clean up their own `sec-e2e-%` / `email-e2e-%` users, owned workspaces, auth tokens, and local rate-limit rows. Destructive test scripts refuse any non-local `BASE` or database host.
 
 ## Tests
 
 ```bash
 npm test                              # progression unit tests
+npm run build                         # required before email E2E
+npm run test:email                    # 45 email-auth checks; starts its own server + mock Resend endpoint
 # with a local production server running on :3000:
 BASE=http://127.0.0.1:3000 npm run test:security   # 57 access-control/rate-limit/API checks
-BASE=http://127.0.0.1:3000 npm run test:csp        # headers, nonce scripts, hydration, console
+BASE=http://127.0.0.1:3000 npm run test:csp        # 54 header/CSP/hydration checks (including auth pages)
 ```
 
-CI runs all of the above on every push and PR. `test:csp` skips the browser half if Chrome/Chromium is unavailable, but still checks headers, CSP, and nonced scripts.
+CI runs all of the above on every push and PR. `test:csp` skips the browser half if Chrome/Chromium is unavailable, but still checks headers, CSP, and nonced scripts. `test:email` never calls a real email provider and refuses a non-local `DATABASE_URL`.
+
+## Email auth delivery and keys
+
+Password reset and email verification activate automatically when `EMAIL_FROM` and a provider key are set in the environment; no code change is needed.
+
+| Variable | Value |
+| --- | --- |
+| `EMAIL_PROVIDER` | `resend` or `brevo` (optional if exactly one key is present) |
+| `RESEND_API_KEY` / `BREVO_API_KEY` | Provider API key (secret) |
+| `EMAIL_FROM` | Verified bare sender address |
+| `EMAIL_FROM_NAME` | Optional sender name (default `Mitora`) |
+| `EMAIL_SITE_URL` | Optional public app URL for links (defaults to `NEXT_PUBLIC_SITE_URL`, Vercel production URL, or localhost) |
+
+Resend's account currently has no verified domain, and the provided key is send-only. `onboarding@resend.dev` only delivers to the Resend account owner (`pranavm24bcs0126@iiitkottayam.ac.in`); arbitrary recipients require a verified domain, which is a user/domain action. A free Brevo account with a verified single sender (for example a Gmail address) is an alternative without a custom domain. Do not enable production reset/verification UI with a sender that cannot reach users. After adding env vars in Vercel, redeploy.
+
+Reset links expire after 30 minutes, verification links after 24 hours; both are single-use, stored only as SHA-256 hashes, and only consumed by POST. Resetting a password deletes all sessions and marks the email verified. Verification resends are limited to 3 per 15 minutes per account; reset requests to 3 per 15 minutes per email and 5 per 15 minutes per IP.
+
+If an email key leaks: revoke/rotate it at the provider, update the Vercel env var, redeploy, and `DELETE FROM auth_tokens;` to invalidate any outstanding links.
 
 ## Secrets and sessions
 
-- Only `DATABASE_URL` (and non-secret site URL configuration) live in Vercel env vars. `.env*`, `backups/`, and `*.dump` are gitignored.
+- Only `DATABASE_URL`, optional non-secret site URL configuration, and email provider settings live in Vercel env vars. `.env*`, `backups/`, and `*.dump` are gitignored.
 - If the database URL leaks: rotate the role password in Neon (or create a new role/database branch), update `DATABASE_URL` in Vercel production, redeploy, and revoke old credentials.
 - Force logout every account (compromise response): `DELETE FROM sessions_auth;`
+- Invalidate all outstanding password-reset/verification links: `DELETE FROM auth_tokens;`
 - Clear throttling after an incident/load test: `DELETE FROM rate_limits;`
-- To remove a demo/test user safely, delete workspaces they own first, then the user row (`sessions_auth` and memberships cascade). Never delete the production owner account.
-- Revoke Vercel/Neon/GitHub tokens if a laptop or token is lost; rotate any keys used by future integrations.
+- To remove a demo/test user safely, delete workspaces they own first, then the user row (`sessions_auth`, `auth_tokens`, and memberships cascade). Never delete the production owner account.
+- Revoke Vercel/Neon/GitHub tokens if a laptop or token is lost; rotate email provider keys when configured.
 
 ## Incident checklist
 
@@ -109,4 +130,4 @@ Vercel's free Firewall layer has automatic DDoS mitigations/active mitigations o
 - Enable 2FA on GitHub, Vercel, and Neon (account UI only; cannot be turned on via CLI/API).
 - Neon Free's 6-hour instant restore is automatic; take a manual snapshot (1 allowed) or local `pg_dump` before risky changes. Longer PITR windows and scheduled snapshots are paid-plan features.
 - Create a Sentry project and provide a DSN for runtime error alerts.
-- Provide an email provider (Resend/Postmark) before password reset and email verification are built.
+- Configure a sender that can reach arbitrary users for password reset and email verification: verify a domain in Resend, or create a free Brevo account and verify a single sender address, then set the env vars above and redeploy. The Resend key currently held is restricted/send-only and has no verified domain.
