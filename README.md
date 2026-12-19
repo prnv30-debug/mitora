@@ -104,7 +104,7 @@ Security reports: see [SECURITY.md](SECURITY.md) or the WhatsApp link in the app
 - **Supply chain** — Dependabot for npm and GitHub Actions, pinned Action SHAs with repository-enforced SHA pinning, read-only CI token, `npm audit --omit=dev` in CI (`0 vulnerabilities`), secret scanning + push protection, private vulnerability reporting, and a protected `main` branch
 - **Regression tests** — `scripts/security-e2e.mjs` (57 checks for auth, IDOR/roles, rate limits, API origin/content checks, export safety, account deletion) and `scripts/csp-check.mjs` (headers, nonce coverage, hydration/console in headless Chrome) run in CI
 
-Operational notes: secrets stay in Vercel env vars (`.env*` is gitignored); rotate `DATABASE_URL` if it ever leaks. See [RUNBOOK.md](RUNBOOK.md) for deploy, rollback, backup/restore, credential rotation and incident procedures. Password reset, email verification, 2FA, Neon PITR retention and error monitoring require external providers/account actions.
+Operational notes: secrets stay in Vercel env vars (`.env*` is gitignored); rotate `DATABASE_URL` if it ever leaks. See [RUNBOOK.md](RUNBOOK.md) for deploy, rollback, backup/restore, credential rotation and incident procedures. Neon Free includes automatic 6-hour instant restore (longer windows are paid); manual `pg_dump` backups and restore drills are documented in the runbook. Password reset, email verification, 2FA and error monitoring require external providers/account actions.
 
 ## Structure
 
