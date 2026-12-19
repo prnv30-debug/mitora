@@ -58,11 +58,6 @@ function freePort() {
   });
 }
 
-const BENIGN = [
-  /_vercel\/speed-insights/,
-  /Failed to load resource: the server responded with a status of 404 \(Not Found\)/,
-];
-
 async function checkChrome() {
   if (!chromePath) {
     console.log('SKIP browser CSP check: Chrome/Chromium not found');
@@ -112,13 +107,13 @@ async function checkChrome() {
         loadResolvers = [];
       }
       if (msg.method === 'Runtime.exceptionThrown') {
-        errors.push(msg.params.exceptionDetails.exception?.description || msg.params.exceptionDetails.text || 'exception');
+        errors.push({ text: msg.params.exceptionDetails.exception?.description || msg.params.exceptionDetails.text || 'exception', url: '' });
       }
       if (msg.method === 'Log.entryAdded' && ['error', 'warning'].includes(msg.params.entry.level)) {
-        errors.push(msg.params.entry.text);
+        errors.push({ text: msg.params.entry.text, url: msg.params.entry.url || '' });
       }
       if (msg.method === 'Runtime.consoleAPICalled' && ['error', 'warning'].includes(msg.params.type)) {
-        errors.push(msg.params.args.map((a) => a.value ?? a.description ?? '').join(' '));
+        errors.push({ text: msg.params.args.map((a) => a.value ?? a.description ?? '').join(' '), url: '' });
       }
     };
     const send = (method, params = {}) => new Promise((resolve) => {
@@ -147,7 +142,11 @@ async function checkChrome() {
         returnByValue: true,
       });
       const value = evalRes.result?.result?.value ?? {};
-      const realErrors = errors.filter((e) => !BENIGN.some((re) => re.test(String(e))));
+      const realErrors = errors.filter(({ text, url }) => {
+        if (/_vercel\/speed-insights/.test(`${text} ${url}`)) return false;
+        if (page === '/does-not-exist' && /Failed to load resource: the server responded with a status of 404/.test(text) && (!url || url === BASE + page)) return false;
+        return true;
+      }).map(({ text, url }) => (url ? `${text} [${url}]` : text));
       ok(`${page} hydrated`, value.hydrated === true, JSON.stringify(value));
       ok(`${page} no console/CSP errors`, realErrors.length === 0, realErrors.slice(0, 3).join(' | '));
     }

@@ -32,6 +32,7 @@ Backups/PITR are managed by Neon and depend on the current Neon plan. Check **Ve
 Manual logical backup (treat the dump as sensitive; never commit it):
 
 ```bash
+mkdir -p backups
 pg_dump "$DATABASE_URL" --format=custom --no-owner --no-privileges --file="backups/mitora-$(date +%Y%m%d-%H%M).dump"
 ```
 
