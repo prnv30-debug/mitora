@@ -4,10 +4,18 @@ Production: https://mitora-weld.vercel.app · GitHub: `prnv30-debug/mitora` · D
 
 ## Deploy and verify
 
+`main` is protected by an active ruleset: changes must land through a pull request with the up-to-date `check` status, squash merges only, and no force pushes or branch deletion (applies to admins too).
+
 ```bash
 git status && git log --oneline -3
 npm ci && npm run lint && npm test && npm run build
-git push origin main               # wait for the CI "check" job to pass
+git checkout -b <branch>
+git add <files> && git commit -m "<message>"
+git push -u origin <branch>
+gh pr create --fill
+# wait for the PR's "check" job, then:
+gh pr merge --squash --delete-branch
+git checkout main && git pull --ff-only origin main
 vercel deploy --prod --yes
 ```
 
@@ -91,7 +99,7 @@ CI runs all of the above on every push and PR. `test:csp` skips the browser half
 
 ## Manual hardening still owned by the account holder
 
-- Enable 2FA on GitHub, Vercel, and Neon; use GitHub Pro (or make the repo public) if branch protection is required.
+- Enable 2FA on GitHub, Vercel, and Neon (account UI only; cannot be turned on via CLI/API).
 - Confirm Neon PITR/backup retention and enable Vercel firewall/alerting if available on the plan.
 - Create a Sentry project and provide a DSN for runtime error alerts.
 - Provide an email provider (Resend/Postmark) before password reset and email verification are built.
