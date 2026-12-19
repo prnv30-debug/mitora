@@ -11,8 +11,9 @@ blocks in a builder, assign them, and track adherence.
 
 - Next.js 16 (App Router, server actions, Turbopack) + React 19 + TypeScript
 - PostgreSQL via `pg` (Neon in production, Marketplace-provisioned through Vercel)
-- Cookie sessions with bcrypt password hashing (`mitora_session`, httpOnly, SameSite=Lax)
-- Zod validation on server actions and the set-log API
+- Cookie sessions with bcrypt (cost 12) password hashing (`mitora_session`, httpOnly, Secure, SameSite=Lax)
+- Zod validation on server actions and the set-log API; Postgres-backed rate limits
+- Nonce-based Content Security Policy (`src/proxy.ts`) and strict security headers
 - Hand-written CSS design system (no UI framework); fonts Archivo / Barlow Condensed / JetBrains Mono
 
 ## Features
@@ -24,8 +25,8 @@ blocks in a builder, assign them, and track adherence.
 - **Progress** — adherence stats, weekly hard-set volume per muscle, e1RM sparklines, session history
 - **Coach** — workspace roster with adherence, invite code, workspace create/join
 - **Landing** — dark performance-console story page with sample ledger, protocol rules, receipts, and sample table
-- **Auth** — register seeds a demo workspace, a 5-week Hypertrophy Block A with 22 built-in exercises, and three weeks of completed history (9 sessions, week 4 in progress); login/logout with per-IP rate limiting
-- **Settings** — profile summary, CSV export of every logged set (`/api/export`), self-serve account deletion (removes owned workspaces and all user data)
+- **Auth** — register seeds a demo workspace, a 5-week Hypertrophy Block A with 22 built-in exercises, and three weeks of completed history (9 sessions, week 4 in progress); passwords require 10+ characters and reject common choices; login/logout is rate limited per IP, account and pair
+- **Settings** — profile summary, CSV export of every logged set (`/api/export`), self-serve account deletion confirmed by email and current password (removes owned workspaces and all user data)
 - **Legal** — privacy policy and terms of use, linked from landing, auth, and footers
 
 ## Local development
@@ -80,8 +81,22 @@ SEO: `metadataBase` comes from `NEXT_PUBLIC_SITE_URL`, falling back to
 ## CI
 
 `.github/workflows/ci.yml` runs on pushes to `main` and pull requests against a
-Postgres 17 service container: `npm ci`, lint, unit tests, `db:migrate`, and
-production build.
+Postgres 17 service container: `npm ci`, `npm audit --omit=dev --audit-level=high`,
+lint, unit tests, `db:migrate`, and production build. Actions are pinned by SHA and
+the workflow runs with a read-only token (`permissions: contents: read`).
+
+## Security
+
+Security reports: see [SECURITY.md](SECURITY.md) or the WhatsApp link in the app footer.
+
+- **Access control** — every workspace, block, assignment, session, set and export query is scoped to the signed-in user's membership or athlete id; role checks require `coach` for building/assigning blocks and hide emails/invite codes from athletes
+- **Sessions & passwords** — bcrypt cost 12, dummy-hash comparison for unknown emails (no timing enumeration), session rotation on login, httpOnly/Secure/SameSite=Lax cookie, expired-session cleanup
+- **Rate limiting** — atomic Postgres upsert (`rate_limits`, hashed keys) on register, login (IP + account + pair), invite joins, block building, assignment, set logging, export and account deletion; per-instance memory fallback if the DB is unreachable
+- **Headers & CSP** — nonce-based `script-src 'strict-dynamic'` CSP generated per request in `src/proxy.ts`; HSTS, frame denial, nosniff, COOP/CORP, referrer and permissions policies in `next.config.ts`
+- **API hardening** — `/api/log-set` checks Origin/`Sec-Fetch-Site` and JSON content type, verifies prescription ownership, caps `setIndex` to the prescribed sets and rejects edits to finished sessions; export neutralises CSV formula injection
+- **Supply chain** — Dependabot for npm and GitHub Actions, pinned Action SHAs, read-only CI token, `npm audit --omit=dev` in CI (`0 vulnerabilities`)
+
+Operational notes: secrets stay in Vercel env vars (`.env*` is gitignored); rotate `DATABASE_URL` if it ever leaks. Password reset, email verification, 2FA and error monitoring need external providers and are not wired up.
 
 ## Structure
 
@@ -90,6 +105,7 @@ production build.
 - `src/lib/db.ts` — pool, query helpers, transactions, `ensureSchema`
 - `src/lib/engine/` — pure progression engine and tests
 - `src/lib/{auth,actions,queries,seed,program,format,rate-limit,contact,site}.ts` — data, server actions, helpers
+- `src/proxy.ts` — per-request CSP nonce
 - `src/app/` — pages, legal pages, OG/robots/sitemap, and route handlers (`api/{log-set,health,export}`)
 - `src/app/globals.css` — design system (app, landing `.lp-*`, legal)
 - `src/components/` — shell, legal layout

@@ -1,4 +1,5 @@
 import type { Metadata, Viewport } from "next";
+import { connection } from "next/server";
 import { Barlow_Condensed, Archivo, JetBrains_Mono } from "next/font/google";
 import { SITE_URL } from "@/lib/site";
 import { SpeedInsights } from "@vercel/speed-insights/next";
@@ -67,7 +68,8 @@ export const viewport: Viewport = {
   initialScale: 1,
 };
 
-export default function RootLayout({ children }: Readonly<{ children: React.ReactNode }>) {
+export default async function RootLayout({ children }: Readonly<{ children: React.ReactNode }>) {
+  await connection();
   return (
     <html
       lang="en"

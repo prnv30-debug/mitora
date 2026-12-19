@@ -1,0 +1,44 @@
+# Security Policy
+
+Mitora holds training logs and account details. Reports are taken seriously.
+
+## Reporting a vulnerability
+
+Message **Pranav on WhatsApp**: https://wa.me/919345562145 with the subject
+"Security — Mitora", or open a private security advisory on the GitHub
+repository if you have access.
+
+Please include:
+
+- What you found and the steps to reproduce it
+- Which URL or feature is affected
+- The impact you believe it has
+
+Please **do not** open a public issue with exploit details, and do not test
+against other people's accounts, workspaces, or data. Use your own account and
+stop as soon as you confirm a finding.
+
+## Scope
+
+In scope: https://mitora-weld.vercel.app and the code in this repository.
+Out of scope: denial-of-service/load testing, third-party providers (Vercel,
+Neon), and social engineering.
+
+## What to expect
+
+We aim to acknowledge reports within a few days, fix confirmed issues as soon
+as practical, and credit reporters who want it. There is no paid bounty.
+
+## Security measures already in place
+
+- Parameterised SQL only; no dynamic query construction
+- Server-side ownership and role checks on every workspace, block, session and
+  set operation (athletes cannot build or assign blocks)
+- HttpOnly, SameSite=Lax, Secure session cookies; bcrypt (cost 12) passwords
+- Database-backed rate limits on login, registration, invite joins, set
+  logging, and exports (hashed keys)
+- Nonce-based Content Security Policy with `strict-dynamic`, HSTS,
+  frame denial, nosniff, COOP/CORP and permissions policy
+- Origin and content-type validation on mutating API routes
+- CSV export guarded against spreadsheet formula injection
+- Dependabot, `npm audit` in CI, pinned GitHub Actions, and read-only CI token

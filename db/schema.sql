@@ -119,3 +119,11 @@ CREATE INDEX IF NOT EXISTS idx_assign_athlete ON assignments(athlete_id, active)
 CREATE INDEX IF NOT EXISTS idx_ws_athlete_date ON workout_sessions(athlete_id, date);
 CREATE INDEX IF NOT EXISTS idx_setlogs_session ON set_logs(session_id);
 CREATE INDEX IF NOT EXISTS idx_setlogs_prescription ON set_logs(prescription_id);
+CREATE INDEX IF NOT EXISTS idx_sessions_auth_expires ON sessions_auth(expires_at);
+
+CREATE TABLE IF NOT EXISTS rate_limits (
+  key text PRIMARY KEY,
+  count integer NOT NULL,
+  reset_at timestamptz NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_rate_limits_reset ON rate_limits(reset_at);

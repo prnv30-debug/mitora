@@ -1,0 +1,5 @@
+Contact: https://wa.me/919345562145
+Expires: 2027-12-18T00:00:00.000Z
+Preferred-Languages: en
+Canonical: https://mitora-weld.vercel.app/.well-known/security.txt
+Policy: https://mitora-weld.vercel.app/terms

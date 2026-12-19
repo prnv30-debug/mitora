@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import { getAuthUser } from '@/lib/auth';
 import { queryOne, queryRun, uid } from '@/lib/db';
+import { rateLimitDb } from '@/lib/rate-limit';
 
 type SetBody = {
   sessionId?: unknown; prescriptionId?: unknown; exerciseId?: unknown;
@@ -13,9 +14,33 @@ function epley(weight: number, reps: number): number {
   return Math.round(weight * (1 + reps / 30) * 2) / 2;
 }
 
+function sameOrigin(req: Request): boolean {
+  const site = req.headers.get('sec-fetch-site');
+  if (site && site !== 'same-origin' && site !== 'none') return false;
+  const origin = req.headers.get('origin');
+  if (!origin) return true;
+  const host = (req.headers.get('x-forwarded-host') ?? req.headers.get('host') ?? '').split(',')[0]?.trim();
+  if (!host) return false;
+  try {
+    return new URL(origin).host === host;
+  } catch {
+    return false;
+  }
+}
+
+function isJson(req: Request): boolean {
+  return (req.headers.get('content-type') ?? '').toLowerCase().includes('application/json');
+}
+
 export async function POST(req: Request) {
   const user = await getAuthUser();
   if (!user) return NextResponse.json({ error: 'unauthorized' }, { status: 401 });
+  if (!sameOrigin(req)) return NextResponse.json({ error: 'forbidden' }, { status: 403 });
+  if (!isJson(req)) return NextResponse.json({ error: 'unsupported media type' }, { status: 415 });
+  const rl = await rateLimitDb(`log-set:${user.id}`, 400, 5 * 60);
+  if (!rl.ok) {
+    return NextResponse.json({ error: 'too many requests' }, { status: 429, headers: { 'Retry-After': String(rl.retryInSec) } });
+  }
 
   let body: SetBody;
   try {
@@ -47,13 +72,14 @@ export async function POST(req: Request) {
     [sessionId, user.id],
   );
   if (!session) return NextResponse.json({ error: 'not found' }, { status: 404 });
-  if (session.status === 'done') return NextResponse.json({ error: 'session done' }, { status: 400 });
+  if (session.status !== 'in_progress') return NextResponse.json({ error: 'session not open' }, { status: 400 });
 
-  const rx = await queryOne<{ id: string }>(
-    'SELECT id FROM prescriptions WHERE id = $1 AND day_id = $2 AND exercise_id = $3',
+  const rx = await queryOne<{ id: string; sets: number }>(
+    'SELECT id, sets FROM prescriptions WHERE id = $1 AND day_id = $2 AND exercise_id = $3',
     [prescriptionId, session.day_id, exerciseId],
   );
   if (!rx) return NextResponse.json({ error: 'prescription mismatch' }, { status: 400 });
+  if (setIndex >= rx.sets) return NextResponse.json({ error: 'set index out of range' }, { status: 400 });
 
   const clampedRir = Math.max(0, Math.min(5, Math.round(rir)));
   const best = await queryOne<{ best: number | null }>(
@@ -84,6 +110,8 @@ export async function POST(req: Request) {
 export async function DELETE(req: Request) {
   const user = await getAuthUser();
   if (!user) return NextResponse.json({ error: 'unauthorized' }, { status: 401 });
+  if (!sameOrigin(req)) return NextResponse.json({ error: 'forbidden' }, { status: 403 });
+  if (!isJson(req)) return NextResponse.json({ error: 'unsupported media type' }, { status: 415 });
 
   let body: { logId?: unknown };
   try {
@@ -101,7 +129,7 @@ export async function DELETE(req: Request) {
     [logId, user.id],
   );
   if (!row) return NextResponse.json({ error: 'not found' }, { status: 404 });
-  if (row.status === 'done') return NextResponse.json({ error: 'session done' }, { status: 400 });
+  if (row.status !== 'in_progress') return NextResponse.json({ error: 'session not open' }, { status: 400 });
 
   await queryRun('DELETE FROM set_logs WHERE id = $1', [logId]);
   return NextResponse.json({ ok: true });

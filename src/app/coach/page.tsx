@@ -81,9 +81,11 @@ export default async function CoachPage() {
         </div>
       </div>
 
-      <div style={{ marginTop: 16 }}>
-        <InviteCopy code={ws.invite_code} />
-      </div>
+      {ws.role === 'coach' && (
+        <div style={{ marginTop: 16 }}>
+          <InviteCopy code={ws.invite_code} />
+        </div>
+      )}
 
       <section className="sec" aria-labelledby="roster-title">
         <div className="sec-head">
@@ -96,7 +98,7 @@ export default async function CoachPage() {
               <tr>
                 <th>Athlete</th>
                 <th>Role</th>
-                <th>Email</th>
+                {ws.role === 'coach' && <th>Email</th>}
                 <th className="num">Sessions 7d</th>
                 <th className="num">Total done</th>
                 <th className="num">Last session</th>
@@ -116,7 +118,9 @@ export default async function CoachPage() {
                       ? <span className="chip chip-volt">Coach</span>
                       : <span className="chip">Athlete</span>}
                   </td>
-                  <td className="mono dim" style={{ fontSize: 11 }}>{m.email}</td>
+                  {ws.role === 'coach' && (
+                    <td className="mono dim" style={{ fontSize: 11 }}>{m.email}</td>
+                  )}
                   <td className="num mono">{m.thisWeek}</td>
                   <td className="num mono">{m.doneCount}</td>
                   <td className="num mono">{m.lastDate ? fmtDate(m.lastDate) : '—'}</td>

@@ -6,10 +6,15 @@ import { queryOne, queryRun, uid } from './db';
 const COOKIE = 'mitora_session';
 const SESSION_DAYS = 30;
 
+// Compared against when an email is unknown so response timing does not reveal
+// whether an account exists.
+export const DUMMY_PASSWORD_HASH =
+  '$2b$12$Zu0e4faVaOT3QIpTNt6aUexjFFcqQYFNNcr77LBJgxI5bD.mqhjui';
+
 export type AuthUser = { id: string; name: string; email: string };
 
 export async function hashPassword(password: string): Promise<string> {
-  return bcrypt.hash(password, 10);
+  return bcrypt.hash(password, 12);
 }
 
 export async function verifyPassword(password: string, hash: string): Promise<boolean> {
@@ -28,7 +33,15 @@ export async function createSession(userId: string): Promise<void> {
     secure: process.env.NODE_ENV === 'production',
     path: '/',
     expires,
+    priority: 'high',
   });
+}
+
+export async function replaceSession(userId: string): Promise<void> {
+  const jar = await cookies();
+  const token = jar.get(COOKIE)?.value;
+  if (token) await queryRun('DELETE FROM sessions_auth WHERE id = $1', [token]);
+  await createSession(userId);
 }
 
 export async function destroySession(): Promise<void> {

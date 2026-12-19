@@ -2,6 +2,9 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { Pool } from 'pg';
 
+if (!process.env.DATABASE_URL && fs.existsSync('.env.local')) {
+  process.loadEnvFile('.env.local');
+}
 const url = process.env.DATABASE_URL;
 if (!url) {
   console.error('DATABASE_URL is required');

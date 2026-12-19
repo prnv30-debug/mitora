@@ -10,16 +10,16 @@ export function RegisterForm() {
       {state.error && <div className="banner-error" role="alert">{state.error}</div>}
       <div className="field">
         <label className="label" htmlFor="name">Name</label>
-        <input className="inp" id="name" name="name" type="text" autoComplete="name" required placeholder="Your name" />
+        <input className="inp" id="name" name="name" type="text" autoComplete="name" required maxLength={100} placeholder="Your name" />
       </div>
       <div className="field">
         <label className="label" htmlFor="email">Email</label>
-        <input className="inp" id="email" name="email" type="email" autoComplete="email" required placeholder="you@example.com" />
+        <input className="inp" id="email" name="email" type="email" autoComplete="email" required maxLength={254} placeholder="you@example.com" />
       </div>
       <div className="field">
         <label className="label" htmlFor="password">Password</label>
-        <input className="inp" id="password" name="password" type="password" autoComplete="new-password" required minLength={8} placeholder="At least 8 characters" />
-        <span className="hint">Minimum 8 characters</span>
+        <input className="inp" id="password" name="password" type="password" autoComplete="new-password" required minLength={10} maxLength={72} placeholder="At least 10 characters, not a common one" />
+        <span className="hint">At least 10 characters. Common passwords are rejected.</span>
       </div>
       <button type="submit" className="btn btn-primary btn-lg btn-block" disabled={pending}>
         {pending ? 'Building ledger…' : 'Create account'}

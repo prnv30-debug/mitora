@@ -16,7 +16,19 @@ export function DeleteAccountForm({ email }: { email: string }) {
         name="confirm"
         type="email"
         autoComplete="off"
+        maxLength={254}
         placeholder={email}
+        required
+      />
+      <label className="label" htmlFor="delete-password">Account password</label>
+      <input
+        className="inp"
+        id="delete-password"
+        name="password"
+        type="password"
+        autoComplete="current-password"
+        maxLength={200}
+        placeholder="Current password"
         required
       />
       {state.error && <div className="banner-error" role="alert">{state.error}</div>}

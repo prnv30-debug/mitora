@@ -10,11 +10,11 @@ export function LoginForm() {
       {state.error && <div className="banner-error" role="alert">{state.error}</div>}
       <div className="field">
         <label className="label" htmlFor="email">Email</label>
-        <input className="inp" id="email" name="email" type="email" autoComplete="email" required placeholder="you@example.com" />
+        <input className="inp" id="email" name="email" type="email" autoComplete="email" required maxLength={254} placeholder="you@example.com" />
       </div>
       <div className="field">
         <label className="label" htmlFor="password">Password</label>
-        <input className="inp" id="password" name="password" type="password" autoComplete="current-password" required placeholder="Your password" />
+        <input className="inp" id="password" name="password" type="password" autoComplete="current-password" required maxLength={200} placeholder="Your password" />
       </div>
       <button type="submit" className="btn btn-primary btn-lg btn-block" disabled={pending}>
         {pending ? 'Checking…' : 'Sign in'}

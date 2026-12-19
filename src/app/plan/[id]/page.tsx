@@ -16,11 +16,15 @@ export default async function MesocyclePage({ params }: { params: Promise<{ id: 
   const { id } = await params;
   const meso = await getMesocycle(id);
   if (!meso) notFound();
-  const [days, rxs, workspaces, volume] = await Promise.all([
+  const workspaces = await getWorkspacesForUser(user.id);
+  const ws = workspaces.find((w) => w.id === String(meso.workspace_id));
+  if (!ws) notFound();
+  const [days, rxs, volume, assignments, members] = await Promise.all([
     getDays(id),
     getPrescriptionsForMeso(id),
-    getWorkspacesForUser(user.id),
     getMesocycleVolume(id),
+    getAssignmentsForWorkspace(ws.id).then((rows) => rows.filter((a) => a.mesocycle_id === id)),
+    getWorkspaceMembers(ws.id),
   ]);
   const byDay = new Map<string, typeof rxs>();
   for (const rx of rxs) {
@@ -28,13 +32,6 @@ export default async function MesocyclePage({ params }: { params: Promise<{ id: 
     arr.push(rx);
     byDay.set(rx.day_id, arr);
   }
-  const ws = workspaces.find((w) => w.id === String(meso.workspace_id));
-  const [assignments, members] = ws
-    ? await Promise.all([
-        getAssignmentsForWorkspace(ws.id).then((rows) => rows.filter((a) => a.mesocycle_id === id)),
-        getWorkspaceMembers(ws.id),
-      ])
-    : [[], []];
   const totalSets = rxs.reduce((n, r) => n + r.sets, 0);
   const activeCount = assignments.filter((a) => a.active).length;
 
@@ -181,7 +178,11 @@ export default async function MesocyclePage({ params }: { params: Promise<{ id: 
               <span className="panel-sub">One active block</span>
             </div>
             <div className="panel-body">
-              <AssignForm mesocycleId={id} members={members} />
+              {ws.role === 'coach' ? (
+                <AssignForm mesocycleId={id} members={members} />
+              ) : (
+                <p className="hint">Only workspace coaches can assign blocks.</p>
+              )}
               {assignments.length > 0 && (
                 <div style={{ marginTop: 18, borderTop: '1px solid var(--line)', paddingTop: 14 }}>
                   <div className="eyebrow" style={{ marginBottom: 8 }}>Current</div>

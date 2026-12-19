@@ -1,11 +1,14 @@
 import { NextResponse } from 'next/server';
 import { getAuthUser } from '@/lib/auth';
 import { query } from '@/lib/db';
+import { rateLimitDb } from '@/lib/rate-limit';
 
 export const dynamic = 'force-dynamic';
 
 function csvCell(v: unknown): string {
-  const s = v == null ? '' : String(v);
+  let s = v == null ? '' : String(v);
+  // Neutralise spreadsheet formula injection in notes and other text cells.
+  if (/^[=+\-@\t\r]/.test(s)) s = `'${s}`;
   return /[",\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
 }
 
@@ -13,6 +16,10 @@ export async function GET() {
   const user = await getAuthUser();
   if (!user) {
     return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+  }
+  const rl = await rateLimitDb(`export:${user.id}`, 10, 60);
+  if (!rl.ok) {
+    return NextResponse.json({ error: 'Too many exports' }, { status: 429, headers: { 'Retry-After': String(rl.retryInSec) } });
   }
   const rows = await query<{
     date: string;
