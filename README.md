@@ -51,6 +51,8 @@ The schema is also applied on server boot via `src/instrumentation.ts`
 | `npm run build` / `npm start` | Production build / serve |
 | `npm run lint` | ESLint |
 | `npm test` | Progression engine tests (`node --test`, 7 tests) |
+| `npm run test:security` | 57-check security E2E against a local server (destructive, localhost only) |
+| `npm run test:csp` | Header/CSP/nonce checks plus headless Chrome hydration and console check |
 | `npm run db:migrate` | Apply `db/schema.sql` |
 
 ## Deploying
@@ -95,13 +97,16 @@ Security reports: see [SECURITY.md](SECURITY.md) or the WhatsApp link in the app
 - **Headers & CSP** — nonce-based `script-src 'strict-dynamic'` CSP generated per request in `src/proxy.ts`; HSTS, frame denial, nosniff, COOP/CORP, referrer and permissions policies in `next.config.ts`
 - **API hardening** — `/api/log-set` checks Origin/`Sec-Fetch-Site` and JSON content type, verifies prescription ownership, caps `setIndex` to the prescribed sets and rejects edits to finished sessions; export neutralises CSV formula injection
 - **Supply chain** — Dependabot for npm and GitHub Actions, pinned Action SHAs, read-only CI token, `npm audit --omit=dev` in CI (`0 vulnerabilities`)
+- **Regression tests** — `scripts/security-e2e.mjs` (57 checks for auth, IDOR/roles, rate limits, API origin/content checks, export safety, account deletion) and `scripts/csp-check.mjs` (headers, nonce coverage, hydration/console in headless Chrome) run in CI
 
-Operational notes: secrets stay in Vercel env vars (`.env*` is gitignored); rotate `DATABASE_URL` if it ever leaks. Password reset, email verification, 2FA and error monitoring need external providers and are not wired up.
+Operational notes: secrets stay in Vercel env vars (`.env*` is gitignored); rotate `DATABASE_URL` if it ever leaks. See [RUNBOOK.md](RUNBOOK.md) for deploy, rollback, backup/restore, credential rotation and incident procedures. Password reset, email verification, 2FA, Neon PITR retention and error monitoring require external providers/account actions.
 
 ## Structure
 
 - `db/schema.sql` — canonical schema
 - `scripts/migrate.mjs` — migration runner
+- `scripts/security-e2e.mjs`, `scripts/csp-check.mjs` — security regression suites
+- `RUNBOOK.md` — deploy/rollback, backup/restore, secrets rotation, incident checklist
 - `src/lib/db.ts` — pool, query helpers, transactions, `ensureSchema`
 - `src/lib/engine/` — pure progression engine and tests
 - `src/lib/{auth,actions,queries,seed,program,format,rate-limit,contact,site}.ts` — data, server actions, helpers

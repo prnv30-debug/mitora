@@ -1,0 +1,312 @@
+import fs from 'node:fs';
+import { createRequire } from 'node:module';
+
+const BASE = (process.env.BASE || 'http://localhost:3000').replace(/\/$/, '');
+const base = new URL(BASE);
+if (!['localhost', '127.0.0.1', '[::1]'].includes(base.hostname)) {
+  console.error(`Refusing to run destructive security E2E against non-local BASE: ${BASE}`);
+  process.exit(1);
+}
+if (!process.env.DATABASE_URL && fs.existsSync('.env.local')) {
+  process.loadEnvFile('.env.local');
+}
+if (!process.env.DATABASE_URL) {
+  console.error('DATABASE_URL is required (or .env.local)');
+  process.exit(1);
+}
+const require = createRequire(import.meta.url);
+const { Client: PgClient } = require('pg');
+const db = new PgClient({
+  connectionString: process.env.DATABASE_URL,
+  connectionTimeoutMillis: 15000,
+  query_timeout: 20000,
+  statement_timeout: 20000,
+});
+await db.connect();
+
+const RUN = Date.now().toString(36);
+const TEST_EMAIL_LIKE = 'sec-e2e-%';
+const EMAIL_A = `sec-e2e-${RUN}-a@example.test`;
+const EMAIL_B = `sec-e2e-${RUN}-b@example.test`;
+const EMAIL_C = `sec-e2e-${RUN}-c@example.test`;
+const PASS = 'mitora-secure-test-9x';
+const TODAY = new Date().toISOString().slice(0, 10);
+
+let pass = 0, fail = 0;
+function ok(name, cond, extra = '') {
+  if (cond) { pass++; console.log('PASS', name); }
+  else { fail++; console.log('FAIL', name, extra); }
+}
+function decode(s) {
+  return s.replace(/&quot;/g, '"').replace(/&#x27;/g, "'").replace(/&#39;/g, "'").replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>');
+}
+function formsOf(html) {
+  return [...html.matchAll(/<form\b[^>]*>([\s\S]*?)<\/form>/g)].map((m) => m[1]);
+}
+function hiddenFields(formHtml) {
+  const out = [];
+  for (const m of formHtml.matchAll(/<input\b[^>]*>/g)) {
+    const tag = m[0];
+    if (!/type="hidden"/.test(tag)) continue;
+    const name = /name="([^"]*)"/.exec(tag)?.[1];
+    if (!name) continue;
+    const value = /value="([^"]*)"/.exec(tag)?.[1] ?? '';
+    out.push([decode(name), decode(value)]);
+  }
+  return out;
+}
+class Client {
+  cookies = new Map();
+  constructor(ip) { this.ip = ip; }
+  async req(path, { method = 'GET', body, headers = {} } = {}) {
+    const h = { 'x-forwarded-for': this.ip, ...headers };
+    const ck = [...this.cookies].map(([k, v]) => `${k}=${v}`).join('; ');
+    if (ck) h.cookie = ck;
+    const res = await fetch(BASE + path, { method, body, headers: h, redirect: 'manual', signal: AbortSignal.timeout(30000) });
+    for (const sc of res.headers.getSetCookie()) {
+      const first = sc.split(';')[0];
+      const i = first.indexOf('=');
+      if (i < 0) continue;
+      const k = first.slice(0, i), v = first.slice(i + 1);
+      if (!v || /max-age=0/i.test(sc)) this.cookies.delete(k); else this.cookies.set(k, v);
+    }
+    const text = await res.text();
+    return { status: res.status, headers: res.headers, text, location: res.headers.get('location') ?? '' };
+  }
+}
+async function pageForm(c, page, pick) {
+  const r = await c.req(page);
+  const forms = formsOf(r.text);
+  let idx = 0;
+  if (typeof pick === 'number') idx = pick;
+  else if (typeof pick === 'function') idx = forms.findIndex(pick);
+  else if (typeof pick === 'string') idx = forms.findIndex((f) => f.includes(pick));
+  return { page: r, form: forms[idx] ?? '', idx, fields: forms[idx] ? hiddenFields(forms[idx]) : [] };
+}
+async function submit(c, page, pick, overrides = {}) {
+  const { page: r, fields } = await pageForm(c, page, pick);
+  if (!fields.length) return { status: r.status, text: r.text, location: '', missingForm: true };
+  const fd = new FormData();
+  for (const [k, v] of fields) {
+    if (!Object.hasOwn(overrides, k)) fd.append(k, v);
+  }
+  for (const [k, v] of Object.entries(overrides)) {
+    if (Array.isArray(v)) for (const x of v) fd.append(k, String(x));
+    else fd.append(k, String(v));
+  }
+  return c.req(page, { method: 'POST', body: fd, headers: { Accept: 'text/x-component', Origin: BASE } });
+}
+async function cleanup() {
+  await db.query('DELETE FROM workspaces WHERE owner_id IN (SELECT id FROM users WHERE email LIKE $1)', [TEST_EMAIL_LIKE]);
+  await db.query('DELETE FROM users WHERE email LIKE $1', [TEST_EMAIL_LIKE]);
+  await db.query('DELETE FROM rate_limits');
+}
+
+let A, B, C;
+console.log(`Security E2E against ${BASE} as ${EMAIL_A}`);
+try {
+  await cleanup();
+
+  // --- Registration password policy ---
+  A = new Client('10.99.0.1');
+  let r = await submit(A, '/register', 0, { name: 'Sec A', email: EMAIL_A, password: 'short' });
+  ok('register rejects <10 char password', r.text.includes('Password must be at least 10 characters.'), r.text.slice(0, 200));
+  r = await submit(A, '/register', 0, { name: 'Sec A', email: EMAIL_A, password: 'password123' });
+  ok('register rejects common password', r.text.includes('That password is too common.'), r.text.slice(0, 200));
+  r = await submit(A, '/register', 0, { name: 'Sec A', email: EMAIL_A, password: PASS });
+  ok('register accepts strong password', r.status === 303 && r.location.includes('/today'), `${r.status} ${r.location}`);
+  ok('session cookie set after register', A.cookies.has('mitora_session'));
+
+  // --- Coach views ---
+  r = await A.req('/plan');
+  const blockId = /href="\/plan\/(meso_[^"]+)"/.exec(r.text)?.[1] ?? '';
+  ok('coach sees seeded plan block', !!blockId, `status ${r.status}`);
+  r = await A.req(`/plan/${blockId}`);
+  ok('coach plan page shows AssignForm', r.status === 200 && r.text.includes('Assign mesocycle') && r.text.includes('name="mesocycleId"'));
+  r = await A.req('/coach');
+  const inviteCode = /<div class="invite-code">([^<]+)<\/div>/.exec(r.text)?.[1] ?? '';
+  ok('invite code is 12 lowercase alnum chars', /^[a-z0-9]{12}$/.test(inviteCode), inviteCode);
+  ok('coach roster shows emails', r.text.includes('<th>Email</th>'));
+  const rowA = await db.query('SELECT id FROM users WHERE email = $1', [EMAIL_A]);
+  const idA = rowA.rows[0].id;
+  const wsA = (await db.query('SELECT id FROM workspaces WHERE owner_id = $1 LIMIT 1', [idA])).rows[0].id;
+
+  // --- Login enumeration + rate limit ---
+  const attacker = new Client('10.99.0.2');
+  r = await submit(attacker, '/login', 0, { email: 'nobody-sec-e2e@example.test', password: 'whatever-wrong-pass' });
+  ok('unknown email generic login error', r.text.includes('Invalid email or password.'), r.text.slice(0, 200));
+  let limitedAt = -1;
+  for (let i = 1; i <= 9; i++) {
+    r = await submit(attacker, '/login', 0, { email: EMAIL_A, password: 'wrong-password-xx' });
+    if (r.text.includes('Too many attempts')) { limitedAt = i; break; }
+    if (!r.text.includes('Invalid email or password.')) ok('unexpected login error', false, r.text.slice(0, 300));
+  }
+  ok('login rate limited after 8 tries', limitedAt === 9, `limitedAt=${limitedAt}`);
+  const rlRow = await db.query('SELECT count(*)::int AS n FROM rate_limits');
+  ok('rate limit persisted in DB', rlRow.rows[0].n > 0, String(rlRow.rows[0].n));
+
+  // --- IDOR: user B cannot view A's block ---
+  B = new Client('10.99.0.4');
+  r = await submit(B, '/register', 0, { name: 'Sec B', email: EMAIL_B, password: PASS });
+  ok('second user registered', r.status === 303, `${r.status}`);
+  r = await submit(new Client('10.99.0.3'), '/login', 0, { email: EMAIL_B, password: PASS });
+  ok('legitimate login for another account works while A is pair-limited', r.status === 303 && r.location.includes('/today'), `${r.status} ${r.location}`);
+  r = await B.req(`/plan/${blockId}`);
+  ok('non-member gets 404 for other workspace plan', r.status === 404, `status ${r.status}`);
+  const rowB = await db.query('SELECT id FROM users WHERE email = $1', [EMAIL_B]);
+  const idB = rowB.rows[0].id;
+
+  // --- Athlete C joins A's workspace ---
+  C = new Client('10.99.0.5');
+  r = await submit(C, '/register', 0, { name: 'Sec C', email: EMAIL_C, password: PASS });
+  ok('third user registered', r.status === 303, `${r.status}`);
+  const rowC = await db.query('SELECT id FROM users WHERE email = $1', [EMAIL_C]);
+  const idC = rowC.rows[0].id;
+  r = await submit(C, '/coach', 'name="inviteCode"', { inviteCode });
+  ok('athlete joins workspace with invite code', r.status === 303 && r.location.includes('/today'), `${r.status} ${r.location}`);
+  const mem = await db.query('SELECT role FROM memberships WHERE workspace_id = $1 AND user_id = $2', [wsA, idC]);
+  ok('joined member has athlete role', mem.rows[0]?.role === 'athlete', JSON.stringify(mem.rows));
+
+  // --- Athlete can view block but cannot assign or build ---
+  r = await C.req(`/plan/${blockId}`);
+  ok('athlete member can view workspace block', r.status === 200);
+  ok('athlete does not get AssignForm', r.text.includes('Only workspace coaches can assign blocks.') && !r.text.includes('name="mesocycleId"'), r.text.slice(0, 200));
+
+  // C uses their own coach plan page action ID to try assigning A's block to themselves
+  const ownPlan = await C.req('/plan');
+  const ownBlock = /href="\/plan\/(meso_[^"]+)"/.exec(ownPlan.text)?.[1] ?? '';
+  const ownPlanForm = await pageForm(C, `/plan/${ownBlock}`, 'name="mesocycleId"');
+  ok('C has their own coach assign form for action reuse test', ownPlanForm.idx >= 0 && ownPlanForm.fields.length > 0);
+  const fdAssign = new FormData();
+  for (const [k, v] of ownPlanForm.fields) {
+    if (k === 'mesocycleId') continue;
+    fdAssign.append(k, v);
+  }
+  fdAssign.append('mesocycleId', blockId);
+  fdAssign.append('athleteId', idC);
+  fdAssign.append('startDate', TODAY);
+  r = await C.req(`/plan/${ownBlock}`, { method: 'POST', body: fdAssign, headers: { Accept: 'text/x-component', Origin: BASE } });
+  ok('athlete forged assign rejected', r.text.includes('Only workspace coaches can assign blocks.'), r.text.slice(0, 300));
+  const noAsgn = await db.query('SELECT count(*)::int AS n FROM assignments a JOIN mesocycles m ON m.id = a.mesocycle_id WHERE m.workspace_id = $1 AND a.athlete_id = $2', [wsA, idC]);
+  ok('forged assignment created no row', noAsgn.rows[0].n === 0, JSON.stringify(noAsgn.rows));
+
+  // C tries building a block in A's workspace using their own /plan/new action ID
+  const newForm = await pageForm(C, '/plan/new', 'name="workspaceId"');
+  ok('C /plan/new has builder form', newForm.idx >= 0 && newForm.fields.length > 0, `${newForm.idx} ${newForm.fields.length}`);
+  const fdBuild = new FormData();
+  for (const [k, v] of newForm.fields) {
+    if (k === 'workspaceId' || k === 'name') continue;
+    fdBuild.append(k, v);
+  }
+  fdBuild.append('workspaceId', wsA);
+  fdBuild.append('name', 'Athlete evil block');
+  r = await C.req('/plan/new', { method: 'POST', body: fdBuild, headers: { Accept: 'text/x-component', Origin: BASE } });
+  ok('athlete forged build in other workspace rejected', r.text.includes('Only workspace coaches can build blocks.'), r.text.slice(0, 300));
+
+  // --- Coach assigns block to C ---
+  r = await submit(A, `/plan/${blockId}`, 'name="mesocycleId"', { athleteId: idC, startDate: TODAY });
+  ok('coach assigns block to athlete', r.text.includes('"ok":true') || r.text.includes('Assigned.'), `${r.status} ${r.text.slice(0, 150)}`);
+  const asgn = (await db.query(`SELECT a.id, a.mesocycle_id FROM assignments a JOIN mesocycles m ON m.id=a.mesocycle_id WHERE m.workspace_id=$1 AND a.athlete_id=$2 AND a.active ORDER BY a.created_at DESC LIMIT 1`, [wsA, idC])).rows[0];
+  ok('active assignment exists', !!asgn);
+
+  // C starts session from today page
+  r = await C.req('/today');
+  const todayForms = formsOf(r.text);
+  const startIdx = todayForms.findIndex((f) => f.includes(`name="assignmentId" value="${asgn.id}"`));
+  ok('athlete today page offers start session for assignment', startIdx >= 0, `startIdx=${startIdx}`);
+  r = await submit(C, '/today', startIdx, {});
+  const sessionId = /\/workout\/([^/?#"]+)/.exec(r.location)?.[1] ?? '';
+  ok('start session redirects to workout', r.status === 303 && !!sessionId, `${r.status} ${r.location}`);
+  const rx = (await db.query(`SELECT p.id, p.exercise_id, p.sets, p.day_id FROM prescriptions p JOIN workout_sessions s ON s.day_id = p.day_id WHERE s.id = $1 ORDER BY p.order_index LIMIT 1`, [sessionId])).rows[0];
+  ok('session day has prescription', !!rx, JSON.stringify(rx));
+
+  // --- log-set API hardening ---
+  const sess = (await db.query('SELECT status, athlete_id, day_id FROM workout_sessions WHERE id = $1', [sessionId])).rows[0];
+  ok('session is in_progress and owned by C', sess?.status === 'in_progress' && sess.athlete_id === idC);
+  const goodBody = { sessionId, prescriptionId: rx.id, exerciseId: rx.exercise_id, setIndex: 0, weightKg: 60, reps: 8, rir: 2 };
+  const jsonHeaders = { 'content-type': 'application/json', Origin: BASE };
+  r = await C.req('/api/log-set', { method: 'POST', headers: { ...jsonHeaders, Origin: 'https://evil.example' }, body: JSON.stringify(goodBody) });
+  ok('log-set rejects cross-origin', r.status === 403, `${r.status} ${r.text.slice(0, 100)}`);
+  r = await C.req('/api/log-set', { method: 'POST', headers: { ...jsonHeaders, Origin: 'null' }, body: JSON.stringify(goodBody) });
+  ok('log-set rejects null origin', r.status === 403, `${r.status}`);
+  r = await C.req('/api/log-set', { method: 'POST', headers: { ...jsonHeaders, 'sec-fetch-site': 'cross-site' }, body: JSON.stringify(goodBody) });
+  ok('log-set rejects cross-site fetch metadata', r.status === 403, `${r.status}`);
+  r = await C.req('/api/log-set', { method: 'POST', headers: { 'content-type': 'text/plain', Origin: BASE }, body: JSON.stringify(goodBody) });
+  ok('log-set requires JSON content type', r.status === 415, `${r.status}`);
+  r = await C.req('/api/log-set', { method: 'POST', headers: jsonHeaders, body: JSON.stringify({ ...goodBody, setIndex: rx.sets }) });
+  ok('log-set rejects setIndex >= prescribed sets', r.status === 400 && r.text.includes('out of range'), `${r.status} ${r.text}`);
+  r = await C.req('/api/log-set', { method: 'POST', headers: jsonHeaders, body: JSON.stringify({ ...goodBody, exerciseId: 'ex_wrong' }) });
+  ok('log-set rejects mismatched exercise/prescription', r.status === 400 && r.text.includes('prescription mismatch'), `${r.status} ${r.text}`);
+  r = await C.req('/api/log-set', { method: 'POST', headers: jsonHeaders, body: JSON.stringify(goodBody) });
+  const logId = JSON.parse(r.text).logId;
+  ok('log-set logs a valid set', r.status === 200 && !!logId, `${r.status} ${r.text.slice(0, 150)}`);
+  r = await A.req('/api/log-set', { method: 'DELETE', headers: jsonHeaders, body: JSON.stringify({ logId }) });
+  ok('other user cannot delete someone else\'s set', r.status === 404, `${r.status} ${r.text}`);
+  r = await C.req('/api/log-set', { method: 'DELETE', headers: { ...jsonHeaders, Origin: 'https://evil.example' }, body: JSON.stringify({ logId }) });
+  ok('log-set DELETE rejects cross-origin', r.status === 403, `${r.status}`);
+  r = await C.req('/api/log-set', { method: 'DELETE', headers: { 'content-type': 'text/plain', Origin: BASE }, body: JSON.stringify({ logId }) });
+  ok('log-set DELETE requires JSON content type', r.status === 415, `${r.status}`);
+  r = await C.req('/api/log-set', { method: 'DELETE', headers: jsonHeaders, body: JSON.stringify({ logId }) });
+  ok('owner deletes own set', r.status === 200, `${r.status} ${r.text.slice(0, 100)}`);
+
+  // --- Finish session, note capped, idempotent ---
+  r = await C.req(`/workout/${sessionId}`);
+  const finishIdx = formsOf(r.text).findIndex((f) => f.includes('Finish session'));
+  ok('workout page shows finish form in progress', finishIdx >= 0);
+  // log another set so finish has progression input
+  r = await C.req('/api/log-set', { method: 'POST', headers: jsonHeaders, body: JSON.stringify({ ...goodBody, setIndex: 0, reps: 10, rir: 1 }) });
+  ok('re-log set works', r.status === 200);
+  const finishForm = await pageForm(C, `/workout/${sessionId}`, 'Finish session');
+  ok('finish form captured', finishForm.idx >= 0 && finishForm.fields.length > 0);
+  async function submitFinish(note) {
+    const fd = new FormData();
+    for (const [k, v] of finishForm.fields) fd.append(k, v);
+    fd.append('note', note);
+    return C.req(`/workout/${sessionId}`, { method: 'POST', body: fd, headers: { Accept: 'text/x-component', Origin: BASE } });
+  }
+  const longNote = 'first-note-' + 'x'.repeat(2200);
+  r = await submitFinish(longNote);
+  ok('finish session works', r.status === 303 && r.location.includes('/today?done=1'), `${r.status} ${r.location}`);
+  const doneRow = (await db.query('SELECT status, note FROM workout_sessions WHERE id = $1', [sessionId])).rows[0];
+  ok('finish marks done and truncates note to <=2000', doneRow.status === 'done' && doneRow.note.length === 2000, `status=${doneRow.status} len=${doneRow.note?.length}`);
+  r = await C.req('/api/log-set', { method: 'POST', headers: jsonHeaders, body: JSON.stringify({ ...goodBody, setIndex: 1 }) });
+  ok('log-set rejects done session', r.status === 400 && r.text.includes('not open'), `${r.status} ${r.text}`);
+  r = await submitFinish('second-note');
+  const doneRow2 = (await db.query('SELECT status, note FROM workout_sessions WHERE id = $1', [sessionId])).rows[0];
+  ok('double finish is a no-op', doneRow2.note.startsWith('first-note-'), `note=${doneRow2.note?.slice(0, 30)}`);
+
+  // --- Export: CSV injection neutralised, rate limited ---
+  const aSession = (await db.query(`SELECT ws.id AS sid FROM workout_sessions ws JOIN assignments a ON a.id = ws.assignment_id JOIN mesocycles m ON m.id = a.mesocycle_id WHERE m.workspace_id = $1 AND ws.status = 'done' LIMIT 1`, [wsA])).rows[0];
+  await db.query(`UPDATE workout_sessions SET note = $1 WHERE id = $2`, [`=HYPERLINK("http://evil.example","x")`, aSession.sid]);
+  let exportStatuses = [], lastExport = null;
+  for (let i = 0; i < 11; i++) {
+    const rr = await A.req('/api/export');
+    exportStatuses.push(rr.status);
+    lastExport = rr;
+    if (i === 0) ok('export CSV neutralises formula injection', rr.text.includes(`"'=HYPERLINK`) && !rr.text.includes('\n"=HYPERLINK'), rr.text.split('\n').find((l) => l.includes('HYPERLINK'))?.slice(0, 120));
+  }
+  ok('export rate limited after 10 requests', exportStatuses.slice(0, 10).every((s) => s === 200) && exportStatuses[10] === 429, exportStatuses.join(','));
+  ok('export 429 sets Retry-After', !!lastExport?.headers.get('retry-after'));
+
+  // --- Delete account requires matching email and password ---
+  const delPick = (f) => f.includes('name="confirm"');
+  r = await submit(B, '/settings', delPick, { confirm: EMAIL_B, password: 'wrong-password-xx' });
+  ok('delete account rejects wrong password', r.text.includes('Password is incorrect.'), r.text.slice(0, 250));
+  r = await submit(B, '/settings', delPick, { confirm: 'wrong@example.test', password: PASS });
+  ok('delete account rejects wrong email confirmation', r.text.includes('Type the email on your account exactly to confirm.'));
+  const stillB = await db.query('SELECT count(*)::int AS n FROM users WHERE id = $1', [idB]);
+  ok('account still exists after failed deletes', stillB.rows[0].n === 1);
+  r = await submit(B, '/settings', delPick, { confirm: EMAIL_B, password: PASS });
+  ok('delete account succeeds with email + password', r.status === 303 && r.location.includes('deleted=1'), `${r.status} ${r.location}`);
+  const goneB = await db.query('SELECT count(*)::int AS n FROM users WHERE id = $1', [idB]);
+  ok('deleted account removed from DB', goneB.rows[0].n === 0);
+  ok('deleted account session cookie cleared', !B.cookies.has('mitora_session'));
+} catch (err) {
+  fail++;
+  console.error('SCRIPT ERROR', err);
+} finally {
+  try { await cleanup(); } catch (e) { console.error('CLEANUP ERROR', e); }
+  try { await db.end(); } catch {}
+  console.log(`\nRESULT pass=${pass} fail=${fail}`);
+  process.exit(fail ? 1 : 0);
+}

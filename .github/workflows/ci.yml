@@ -45,3 +45,20 @@ jobs:
       - run: npm test
       - run: npm run db:migrate
       - run: npm run build
+      - name: Security E2E and CSP check
+        env:
+          BASE: http://127.0.0.1:3000
+        run: |
+          npm run start > /tmp/mitora-server.log 2>&1 &
+          SERVER_PID=$!
+          trap 'kill $SERVER_PID 2>/dev/null || true' EXIT
+          for i in $(seq 1 30); do
+            if curl -fsS "$BASE/api/health" >/dev/null; then break; fi
+            sleep 1
+          done
+          curl -fsS "$BASE/api/health" >/dev/null
+          npm run test:security
+          npm run test:csp
+      - name: Server log on failure
+        if: failure()
+        run: tail -n 100 /tmp/mitora-server.log || true
