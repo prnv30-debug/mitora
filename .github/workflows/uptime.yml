@@ -1,0 +1,28 @@
+name: Uptime check
+
+on:
+  schedule:
+    - cron: '*/30 * * * *'
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: uptime-check
+  cancel-in-progress: true
+
+jobs:
+  production:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Verify production health, security headers and security.txt
+        run: |
+          set -euo pipefail
+          base=https://mitora-weld.vercel.app
+          curl --fail --silent --show-error --max-time 20 --retry 2 "$base/api/health" >/dev/null
+          headers=$(curl --fail --silent --show-error --max-time 20 --retry 2 --head "$base/")
+          echo "$headers" | grep -qi '^content-security-policy:.*strict-dynamic'
+          echo "$headers" | grep -qi '^x-frame-options: DENY'
+          echo "$headers" | grep -qi '^strict-transport-security:'
+          echo "$headers" | grep -qi '^x-content-type-options: nosniff'
+          curl --fail --silent --show-error --max-time 20 --retry 2 "$base/.well-known/security.txt" | grep -qi '^Contact:'

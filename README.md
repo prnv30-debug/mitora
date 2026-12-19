@@ -85,7 +85,8 @@ SEO: `metadataBase` comes from `NEXT_PUBLIC_SITE_URL`, falling back to
 `.github/workflows/ci.yml` runs on pushes to `main` and pull requests against a
 Postgres 17 service container: `npm ci`, `npm audit --omit=dev --audit-level=high`,
 lint, unit tests, `db:migrate`, and production build. Actions are pinned by SHA and
-the workflow runs with a read-only token (`permissions: contents: read`).
+the workflow runs with a read-only token (`permissions: contents: read`). A separate scheduled
+`Uptime check` workflow monitors production health and security headers.
 
 ## Security
 
