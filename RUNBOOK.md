@@ -35,23 +35,28 @@ Prefer the Vercel dashboard → project → Deployments → previous Ready produ
 
 ## Database backups and restore
 
-Backups/PITR are managed by Neon and depend on the current Neon plan. Check **Vercel → Storage → Neon → Backups** and the Neon console; enable point-in-time restore with retention you are comfortable with (longer retention may require a paid plan). This project's code cannot toggle provider backups.
+The Neon resource is on the **Free** plan. Free includes automatic instant restore (PITR) with a fixed 6-hour history window (capped at 1 GB of change history) and 1 manual snapshot; it has no scheduled snapshots and no longer history window. Longer windows and backup schedules require a paid Neon plan and can only be changed in Neon/Vercel Storage. Create the single manual snapshot in the Neon console before risky schema work.
 
-Manual logical backup (treat the dump as sensitive; never commit it):
+For a free recovery point outside Neon's 6-hour window, keep a local logical backup. The client major version must match Neon's server (currently PostgreSQL 18; Homebrew `postgresql@17` fails with `server version mismatch`):
 
 ```bash
-mkdir -p backups
-pg_dump "$DATABASE_URL" --format=custom --no-owner --no-privileges --file="backups/mitora-$(date +%Y%m%d-%H%M).dump"
+mkdir -p backups && chmod 700 backups
+PG18=/opt/homebrew/opt/postgresql@18/bin
+"$PG18/pg_dump" "$DATABASE_URL" --format=custom --no-owner --no-privileges --file="backups/mitora-$(date +%Y%m%d-%H%M).dump"
+chmod 600 backups/mitora-*.dump
+"$PG18/pg_restore" --list backups/mitora-YYYYMMDD-HHMM.dump | tail -5
 ```
 
 Restore drill (always restore to a scratch database or Neon branch first, never over production):
 
 ```bash
-createdb mitora_restore
-pg_restore --no-owner --no-privileges -d postgresql://127.0.0.1/mitora_restore backups/mitora-YYYYMMDD-HHMM.dump
-DATABASE_URL=postgresql://127.0.0.1/mitora_restore npm run db:migrate
-DATABASE_URL=postgresql://127.0.0.1/mitora_restore PORT=3100 npm run start
+dropdb --if-exists -h 127.0.0.1 mitora_restore_check
+createdb -h 127.0.0.1 mitora_restore_check
+/opt/homebrew/opt/postgresql@18/bin/pg_restore --no-owner --no-privileges -h 127.0.0.1 -d mitora_restore_check backups/mitora-YYYYMMDD-HHMM.dump
+psql -h 127.0.0.1 -d mitora_restore_check -c 'SELECT count(*) FROM users; SELECT count(*) FROM workspaces;'
+dropdb -h 127.0.0.1 mitora_restore_check
 ```
+The restore drill passed on 2026-12-19 (1 user, 1 workspace, 22 exercises, 1 mesocycle, 1 session, matching production at dump time). To inspect a restored copy in the app, create `mitora_restore`, restore into it, then run `DATABASE_URL=postgresql://127.0.0.1/mitora_restore npm run db:migrate` and `DATABASE_URL=postgresql://127.0.0.1/mitora_restore PORT=3100 npm run start`.
 
 Sign in on the restored copy and check ledger/settings. For a production restore, use Neon's restore/branch feature, verify the branch, then point Vercel's `DATABASE_URL` at the restored branch and redeploy. A restore rolls back data written after the backup, so snapshot or pause writes first.
 
@@ -97,9 +102,11 @@ CI runs all of the above on every push and PR. `test:csp` skips the browser half
 
 `.github/workflows/uptime.yml` runs every 30 minutes (and on demand) against production: `/api/health`, CSP/HSTS/frame/nosniff headers, and `security.txt`. A failed run notifies the repository owner through GitHub Actions; there are no external monitoring accounts or secrets. Application exception monitoring still needs a Sentry DSN or similar provider.
 
+Vercel's free Firewall layer has automatic DDoS mitigations/active mitigations on, and the built-in default alert rule notifies the team owner of high-severity alerts. Managed Bot Protection is left **Off**: setting it to Challenge returned `429` to non-browser checks and would break this workflow; custom WAF features may require Pro.
+
 ## Manual hardening still owned by the account holder
 
 - Enable 2FA on GitHub, Vercel, and Neon (account UI only; cannot be turned on via CLI/API).
-- Confirm Neon PITR/backup retention and enable Vercel firewall/alerting if available on the plan.
+- Neon Free's 6-hour instant restore is automatic; take a manual snapshot (1 allowed) or local `pg_dump` before risky changes. Longer PITR windows and scheduled snapshots are paid-plan features.
 - Create a Sentry project and provide a DSN for runtime error alerts.
 - Provide an email provider (Resend/Postmark) before password reset and email verification are built.
