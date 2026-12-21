@@ -87,8 +87,8 @@ async function pageForm(c, page, pick) {
   return { page: r, form: forms[idx] ?? '', idx, fields: forms[idx] ? hiddenFields(forms[idx]) : [] };
 }
 async function submit(c, page, pick, overrides = {}) {
-  const { page: r, fields } = await pageForm(c, page, pick);
-  if (!fields.length) return { status: r.status, text: r.text, location: '', missingForm: true };
+  const { page: r, form, fields } = await pageForm(c, page, pick);
+  if (!form) return { status: r.status, text: r.text, location: '', missingForm: true };
   const fd = new FormData();
   for (const [k, v] of fields) {
     if (!Object.hasOwn(overrides, k)) fd.append(k, v);
@@ -99,7 +99,30 @@ async function submit(c, page, pick, overrides = {}) {
   }
   return c.req(page, { method: 'POST', body: fd, headers: { Accept: 'text/x-component', Origin: BASE } });
 }
+async function buildBlock(c, workspaceId, name, exerciseId) {
+  const { fields } = await pageForm(c, '/plan/new', 'name="workspaceId"');
+  const fd = new FormData();
+  for (const [k, v] of fields) {
+    if (['workspaceId', 'name', 'weeks', 'dayName', 'dayPayload'].includes(k)) continue;
+    fd.append(k, v);
+  }
+  fd.append('workspaceId', workspaceId);
+  fd.append('name', name);
+  fd.append('weeks', '3');
+  fd.append('dayName', 'Push');
+  fd.append('dayPayload', JSON.stringify([
+    { exerciseId, sets: 3, repMin: 6, repMax: 10, loadKg: 40, stepKg: 2.5, restSec: 150 },
+  ]));
+  const r = await c.req('/plan/new', { method: 'POST', body: fd, headers: { Accept: 'text/x-component', Origin: BASE } });
+  let id = /\/plan\/(meso_[^/?#"]+)/.exec(r.location)?.[1] ?? '';
+  if (!id) {
+    const p = await c.req('/plan');
+    id = /href="\/plan\/(meso_[^"]+)"/.exec(p.text)?.[1] ?? '';
+  }
+  return { r, id };
+}
 async function cleanup() {
+  await db.query('DELETE FROM workout_sessions WHERE athlete_id IN (SELECT id FROM users WHERE email LIKE $1)', [TEST_EMAIL_LIKE]);
   await db.query('DELETE FROM workspaces WHERE owner_id IN (SELECT id FROM users WHERE email LIKE $1)', [TEST_EMAIL_LIKE]);
   await db.query('DELETE FROM users WHERE email LIKE $1', [TEST_EMAIL_LIKE]);
   await db.query('DELETE FROM rate_limits');
@@ -129,27 +152,115 @@ try {
     `SELECT
        (SELECT count(*)::int FROM workout_sessions WHERE athlete_id = $1) AS sessions,
        (SELECT count(*)::int FROM set_logs sl JOIN workout_sessions s ON s.id = sl.session_id WHERE s.athlete_id = $1) AS logs,
-       (SELECT to_char(start_date, 'YYYY-MM-DD') FROM assignments WHERE athlete_id = $1 AND active LIMIT 1) AS start_date,
+       (SELECT count(*)::int FROM assignments WHERE athlete_id = $1) AS assignments,
+       (SELECT count(*)::int FROM mesocycles WHERE workspace_id = $2) AS plans,
        (SELECT count(*)::int FROM memberships WHERE user_id = $1 AND workspace_id = $2 AND role = 'coach') AS coach_memberships`,
     [idA, wsA],
   )).rows[0];
   ok('new account starts with zero sessions', freshA?.sessions === 0, JSON.stringify(freshA));
   ok('new account starts with zero set logs', freshA?.logs === 0, JSON.stringify(freshA));
-  ok('new account assignment starts today', freshA?.start_date === TODAY, JSON.stringify(freshA));
+  ok('new account starts with no plan assignment', freshA?.assignments === 0, JSON.stringify(freshA));
+  ok('new account starts with no plan blocks', freshA?.plans === 0, JSON.stringify(freshA));
   ok('new account owns a personal coach workspace', freshA?.coach_memberships === 1, JSON.stringify(freshA));
   r = await A.req('/today');
-  ok('fresh account today shows week 1 and start session', r.status === 200 && plainText(r.text).includes('Hypertrophy Block A · W01') && plainText(r.text).includes('Start session'), `status ${r.status}`);
+  ok('fresh account today shows log-first start workout', r.status === 200 && plainText(r.text).includes('Start workout') && plainText(r.text).includes('What are we lifting today?') && !plainText(r.text).includes('Optional plan'), `status ${r.status}`);
+  ok('fresh account today promotes plans as optional', plainText(r.text).includes('Want structure?') && plainText(r.text).includes('Build a plan'));
   r = await A.req('/progress');
-  ok('fresh account progress has no sample history', r.status === 200 && plainText(r.text).includes('0 sessions on file') && plainText(r.text).includes('No sessions yet.'), `status ${r.status}`);
+  ok('fresh account progress has no sample history', r.status === 200 && plainText(r.text).includes('0 workouts on file') && plainText(r.text).includes('No completed sets yet.'), `status ${r.status}`);
   r = await A.req('/settings');
   ok('fresh account settings shows own profile', r.status === 200 && plainText(r.text).includes(EMAIL_A) && plainText(r.text).includes('0 sessions'), `status ${r.status}`);
 
-  // --- Coach views ---
   r = await A.req('/plan');
-  const blockId = /href="\/plan\/(meso_[^"]+)"/.exec(r.text)?.[1] ?? '';
-  ok('new account gets starter plan block', !!blockId, `status ${r.status}`);
+  ok('new account plan library starts empty', r.status === 200 && !/href="\/plan\/meso_/.test(r.text) && plainText(r.text).includes('Build the first block'), `status ${r.status}`);
+
+  // --- Log-first freeform workout ---
+  const builtinRows = (await db.query('SELECT id, name FROM exercises WHERE is_builtin ORDER BY name')).rows;
+  const bench = builtinRows.find((x) => x.name === 'Barbell Bench Press');
+  const otherExercise = builtinRows.find((x) => x.id !== bench?.id);
+  ok('built-in exercise library is seeded', !!bench?.id && !!otherExercise?.id, `count=${builtinRows.length}`);
+  r = await submit(A, '/today', 'Start workout', {});
+  const freeSessionId = /\/workout\/([^/?#"]+)/.exec(r.location)?.[1] ?? '';
+  ok('start workout creates a freeform session', r.status === 303 && !!freeSessionId, `${r.status} ${r.location} ${r.text.slice(0, 120)}`);
+  const freeRow = (await db.query('SELECT status, day_id, athlete_id FROM workout_sessions WHERE id = $1', [freeSessionId])).rows[0];
+  ok('freeform session is live with no plan day', freeRow?.status === 'in_progress' && freeRow.day_id === null && freeRow.athlete_id === idA, JSON.stringify(freeRow));
+  r = await A.req(`/workout/${freeSessionId}`);
+  ok('freeform workout shows full exercise picker', r.status === 200 && plainText(r.text).includes('Pick exercises') && plainText(r.text).includes('Full library') && r.text.includes('Search the full exercise library'), `status ${r.status}`);
+  const addPick = `name="exerciseId" value="${bench.id}"`;
+  const addForm = await pageForm(A, `/workout/${freeSessionId}`, addPick);
+  ok('picker renders add form for a chosen exercise', addForm.idx >= 0 && addForm.fields.some(([k, v]) => k === 'sessionId' && v === freeSessionId) && addForm.fields.some(([k, v]) => k === 'exerciseId' && v === bench.id), `${addForm.idx} ${JSON.stringify(addForm.fields)}`);
+  r = await submit(A, `/workout/${freeSessionId}`, addPick, {});
+  const seRow = (await db.query('SELECT id, exercise_id FROM session_exercises WHERE session_id = $1 AND exercise_id = $2', [freeSessionId, bench.id])).rows[0];
+  ok('picker adds exercise to freeform session', !!seRow, `${r.status} ${JSON.stringify(seRow)}`);
+  r = await submit(A, `/workout/${freeSessionId}`, addPick, {});
+  const seCount = (await db.query('SELECT count(*)::int AS n FROM session_exercises WHERE session_id = $1', [freeSessionId])).rows[0].n;
+  ok('adding same exercise twice is idempotent', seCount === 1, `count=${seCount}`);
+
+  const jsonHeaders = { 'content-type': 'application/json', Origin: BASE };
+  const freeBody = { sessionId: freeSessionId, sessionExerciseId: seRow?.id, exerciseId: bench.id, setIndex: 0, weightKg: 50, reps: 10, rir: 2 };
+  r = await A.req('/api/log-set', { method: 'POST', headers: jsonHeaders, body: JSON.stringify({ ...freeBody, exerciseId: otherExercise.id }) });
+  ok('freeform log-set rejects mismatched exercise', r.status === 400 && r.text.includes('exercise mismatch'), `${r.status} ${r.text}`);
+  r = await A.req('/api/log-set', { method: 'POST', headers: jsonHeaders, body: JSON.stringify(freeBody) });
+  const firstLog = JSON.parse(r.text);
+  ok('freeform log-set logs a valid set', r.status === 200 && !!firstLog.logId, `${r.status} ${r.text.slice(0, 150)}`);
+  r = await A.req('/api/log-set', { method: 'POST', headers: jsonHeaders, body: JSON.stringify({ ...freeBody, weightKg: 55, reps: 8 }) });
+  const secondLog = JSON.parse(r.text);
+  const freeLogCount = (await db.query('SELECT count(*)::int AS n FROM set_logs WHERE session_id = $1', [freeSessionId])).rows[0].n;
+  ok('freeform set overwrite keeps one row and same log id', r.status === 200 && secondLog.logId === firstLog.logId && freeLogCount === 1, `${r.status} ${secondLog.logId} ${firstLog.logId} count=${freeLogCount}`);
+
+  r = await A.req(`/workout/${freeSessionId}`);
+  const freeFinishForm = await pageForm(A, `/workout/${freeSessionId}`, 'Finish workout');
+  ok('freeform workout shows finish form after a logged set', freeFinishForm.idx >= 0 && freeFinishForm.fields.some(([k]) => k === 'sessionId'), `${freeFinishForm.idx} ${JSON.stringify(freeFinishForm.fields)}`);
+  const fdFinish = new FormData();
+  for (const [k, v] of freeFinishForm.fields) fdFinish.append(k, v);
+  fdFinish.append('note', 'Freeform session note');
+  r = await A.req(`/workout/${freeSessionId}`, { method: 'POST', body: fdFinish, headers: { Accept: 'text/x-component', Origin: BASE } });
+  ok('freeform workout finishes with logged set', r.status === 303 && r.location.includes('/today?done=1'), `${r.status} ${r.location} ${r.text.slice(0, 100)}`);
+  const freeDone = (await db.query('SELECT status, note, finished_at FROM workout_sessions WHERE id = $1', [freeSessionId])).rows[0];
+  ok('freeform session filed as done with note', freeDone?.status === 'done' && freeDone.note === 'Freeform session note' && !!freeDone.finished_at, JSON.stringify(freeDone));
+
+  r = await A.req('/progress');
+  ok('progress includes freeform workout history', r.status === 200 && plainText(r.text).includes('1 workout on file') && plainText(r.text).includes('Barbell Bench Press') && plainText(r.text).includes('Quick workout'), `status ${r.status}`);
+  r = await A.req(`/progress?exercise=${bench.id}`);
+  ok('progress charts any logged exercise', r.status === 200 && r.text.includes(`aria-label="${bench.name} estimated one rep max trend"`) && r.text.includes('<svg class="chart-wrap"'), `status ${r.status}`);
+  r = await A.req('/api/export');
+  ok('export includes freeform workout rows', r.status === 200 && r.text.includes(',Workout,Barbell Bench Press,1,55,8,2,true,'), r.text.split('\r\n').slice(0, 3).join(' | ').slice(0, 260));
+
+  // --- Resume, empty finish guard, discard ---
+  r = await submit(A, '/today', 'Start workout', {});
+  const emptySessionId = /\/workout\/([^/?#"]+)/.exec(r.location)?.[1] ?? '';
+  ok('second freeform workout starts', r.status === 303 && !!emptySessionId && emptySessionId !== freeSessionId, `${r.status} ${r.location}`);
+  r = await A.req('/today');
+  ok('today resumes live workout instead of starting another', r.status === 200 && plainText(r.text).includes('Resume workout') && r.text.includes(`/workout/${emptySessionId}`) && !plainText(r.text).includes('Start workout'), `status ${r.status}`);
+  r = await A.req(`/workout/${emptySessionId}`);
+  ok('empty freeform workout hides finish and offers discard', r.status === 200 && plainText(r.text).includes('Log at least one set to finish.') && plainText(r.text).includes('Discard workout'), `status ${r.status}`);
+  const fdEmptyFinish = new FormData();
+  for (const [k, v] of freeFinishForm.fields) {
+    if (k === 'sessionId') continue;
+    fdEmptyFinish.append(k, v);
+  }
+  fdEmptyFinish.append('sessionId', emptySessionId);
+  fdEmptyFinish.append('note', '');
+  r = await A.req(`/workout/${emptySessionId}`, { method: 'POST', body: fdEmptyFinish, headers: { Accept: 'text/x-component', Origin: BASE } });
+  const emptyRow = (await db.query('SELECT status FROM workout_sessions WHERE id = $1', [emptySessionId])).rows[0];
+  ok('empty freeform workout cannot finish', emptyRow?.status === 'in_progress', `${r.status} ${JSON.stringify(emptyRow)}`);
+  const discardPick = 'Discard workout';
+  const discardForm = await pageForm(A, `/workout/${emptySessionId}`, discardPick);
+  ok('discard form carries session id', discardForm.fields.some(([k, v]) => k === 'sessionId' && v === emptySessionId), JSON.stringify(discardForm.fields));
+  r = await submit(A, `/workout/${emptySessionId}`, discardPick, {});
+  const emptyGone = (await db.query('SELECT count(*)::int AS n FROM workout_sessions WHERE id = $1', [emptySessionId])).rows[0].n;
+  ok('discard deletes empty freeform workout', emptyGone === 0, `${r.status} ${r.location} count=${emptyGone}`);
+
+  // --- Coach builds a plan block through the builder ---
+  const builtA = await buildBlock(A, wsA, 'Sec Plan', bench.id);
+  const blockId = builtA.id;
+  ok('coach can build a plan block through the builder', !!blockId, `${builtA.r.status} ${builtA.r.location} ${builtA.r.text.slice(0, 160)}`);
   r = await A.req(`/plan/${blockId}`);
-  ok('coach plan page shows AssignForm', r.status === 200 && r.text.includes('Assign mesocycle') && r.text.includes('name="mesocycleId"'));
+  ok('coach plan page shows AssignForm', r.status === 200 && r.text.includes('Assign mesocycle') && r.text.includes('name="mesocycleId"'), `status ${r.status}`);
+  r = await submit(A, `/plan/${blockId}`, 'name="mesocycleId"', { athleteId: idA, startDate: TODAY });
+  ok('coach can self-assign a plan as optional', r.text.includes('"ok":true') || r.text.includes('Assigned.'), `${r.status} ${r.text.slice(0, 160)}`);
+  r = await A.req('/today');
+  ok('today keeps freeform start while surfacing optional plan', r.status === 200 && plainText(r.text).includes('Optional plan') && plainText(r.text).includes('Start planned session') && plainText(r.text).includes('Start workout'), `status ${r.status}`);
+
   r = await A.req('/coach');
   const inviteCode = /<div class="invite-code">([^<]+)<\/div>/.exec(r.text)?.[1] ?? '';
   ok('invite code is 12 lowercase alnum chars', /^[a-z0-9]{12}$/.test(inviteCode), inviteCode);
@@ -177,15 +288,19 @@ try {
   ok('legitimate login for another account works while A is pair-limited', r.status === 303 && r.location.includes('/today'), `${r.status} ${r.location}`);
   r = await B.req(`/plan/${blockId}`);
   ok('non-member gets 404 for other workspace plan', r.status === 404, `status ${r.status}`);
+  r = await B.req(`/workout/${freeSessionId}`);
+  ok('non-owner gets 404 for freeform workout', r.status === 404, `status ${r.status}`);
+  r = await B.req('/api/log-set', { method: 'POST', headers: jsonHeaders, body: JSON.stringify({ ...freeBody, sessionId: freeSessionId, sessionExerciseId: seRow?.id, exerciseId: bench.id }) });
+  ok('other user cannot log into freeform workout', r.status === 404 && r.text.includes('not found'), `${r.status} ${r.text}`);
   const rowB = await db.query('SELECT id FROM users WHERE email = $1', [EMAIL_B]);
   const idB = rowB.rows[0].id;
   const freshB = (await db.query(
     `SELECT
        (SELECT count(*)::int FROM workout_sessions WHERE athlete_id = $1) AS sessions,
-       (SELECT to_char(start_date, 'YYYY-MM-DD') FROM assignments WHERE athlete_id = $1 AND active LIMIT 1) AS start_date`,
+       (SELECT count(*)::int FROM assignments WHERE athlete_id = $1) AS assignments`,
     [idB],
   )).rows[0];
-  ok('every new account starts clean today', freshB?.sessions === 0 && freshB?.start_date === TODAY, JSON.stringify(freshB));
+  ok('every new account starts clean with no plan', freshB?.sessions === 0 && freshB?.assignments === 0, JSON.stringify(freshB));
   r = await B.req('/settings');
   ok('second user settings only shows their own account', r.status === 200 && r.text.includes(EMAIL_B) && !r.text.includes(EMAIL_A), `status ${r.status}`);
 
@@ -208,10 +323,11 @@ try {
   r = await C.req('/coach');
   ok('joined user keeps personal workspace access', r.status === 200 && decode(r.text).includes("Sec C's Training") && !r.text.includes(EMAIL_A) && !r.text.includes(EMAIL_B), `status ${r.status}`);
 
-  // C uses their own coach plan page action ID to try assigning A's block to themselves
-  const ownPlan = await C.req('/plan');
-  const ownBlock = /href="\/plan\/(meso_[^"]+)"/.exec(ownPlan.text)?.[1] ?? '';
-  ok('joined user keeps personal plan visible', !!ownBlock && ownBlock !== blockId, ownBlock);
+  // C builds a block in their own personal workspace, then reuses that coach form to try assigning A's block
+  const wsC = (await db.query('SELECT id FROM workspaces WHERE owner_id = $1 LIMIT 1', [idC])).rows[0].id;
+  const builtC = await buildBlock(C, wsC, 'C Personal Plan', bench.id);
+  const ownBlock = builtC.id;
+  ok('joined user keeps personal plan separate', !!ownBlock && ownBlock !== blockId, `${builtC.r.status} ${JSON.stringify(ownBlock)} ${builtC.r.text.slice(0, 120)}`);
   const ownPlanForm = await pageForm(C, `/plan/${ownBlock}`, 'name="mesocycleId"');
   ok('C has their own coach assign form for action reuse test', ownPlanForm.idx >= 0 && ownPlanForm.fields.length > 0);
   const fdAssign = new FormData();
@@ -261,7 +377,6 @@ try {
   const sess = (await db.query('SELECT status, athlete_id, day_id FROM workout_sessions WHERE id = $1', [sessionId])).rows[0];
   ok('session is in_progress and owned by C', sess?.status === 'in_progress' && sess.athlete_id === idC);
   const goodBody = { sessionId, prescriptionId: rx.id, exerciseId: rx.exercise_id, setIndex: 0, weightKg: 60, reps: 8, rir: 2 };
-  const jsonHeaders = { 'content-type': 'application/json', Origin: BASE };
   r = await C.req('/api/log-set', { method: 'POST', headers: { ...jsonHeaders, Origin: 'https://evil.example' }, body: JSON.stringify(goodBody) });
   ok('log-set rejects cross-origin', r.status === 403, `${r.status} ${r.text.slice(0, 100)}`);
   r = await C.req('/api/log-set', { method: 'POST', headers: { ...jsonHeaders, Origin: 'null' }, body: JSON.stringify(goodBody) });
@@ -339,11 +454,24 @@ try {
   const goneB = await db.query('SELECT count(*)::int AS n FROM users WHERE id = $1', [idB]);
   ok('deleted account removed from DB', goneB.rows[0].n === 0);
   ok('deleted account session cookie cleared', !B.cookies.has('mitora_session'));
+
+  // --- Delete account that owns freeform sessions ---
+  r = await submit(A, '/settings', delPick, { confirm: EMAIL_A, password: PASS });
+  ok('delete account with freeform sessions succeeds', r.status === 303 && r.location.includes('deleted=1'), `${r.status} ${r.location} ${r.text.slice(0, 140)}`);
+  const goneA = (await db.query(
+    `SELECT
+       (SELECT count(*)::int FROM users WHERE id = $1) AS users,
+       (SELECT count(*)::int FROM workout_sessions WHERE athlete_id = $1) AS sessions,
+       (SELECT count(*)::int FROM session_exercises se JOIN workout_sessions s ON s.id = se.session_id WHERE s.athlete_id = $1) AS exercise_rows,
+       (SELECT count(*)::int FROM workspaces WHERE owner_id = $1) AS workspaces`,
+    [idA],
+  )).rows[0];
+  ok('deleting account removes freeform sessions and workspaces', goneA.users === 0 && goneA.sessions === 0 && goneA.exercise_rows === 0 && goneA.workspaces === 0, JSON.stringify(goneA));
 } catch (err) {
   fail++;
   console.error('SCRIPT ERROR', err);
 } finally {
-  try { await cleanup(); } catch (e) { console.error('CLEANUP ERROR', e); }
+  try { await cleanup(); } catch (e) { fail++; console.error('CLEANUP ERROR', e); }
   try { await db.end(); } catch {}
   console.log(`\nRESULT pass=${pass} fail=${fail}`);
   process.exit(fail ? 1 : 0);

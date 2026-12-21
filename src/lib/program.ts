@@ -70,14 +70,15 @@ export async function getTodayPlan(userId: string): Promise<TodayPlan | null> {
   if (inProgress) {
     const day = days.find((d) => d.dayId === inProgress.day_id) ?? days[0]!;
     const prescriptions = await getPrescriptionsForDay(day.dayId);
+    const liveWeek = inProgress.week ?? clampedWeek;
     return {
       assignment,
-      week: inProgress.week,
+      week: liveWeek,
       totalWeeks: assignment.weeks,
       day,
       session: inProgress,
       prescriptions,
-      isDeload: inProgress.week >= assignment.weeks,
+      isDeload: liveWeek >= assignment.weeks,
       isComplete: false,
     };
   }

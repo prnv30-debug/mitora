@@ -1,9 +1,16 @@
+import Link from 'next/link';
 import { AppShell } from '@/components/shell';
 import { requireUser } from '@/lib/auth';
-import { getDashboardStats, getWeeklyVolume, getRecentSessions, getExercises, getE1RMHistory, getExerciseBestE1RM } from '@/lib/queries';
+import {
+  getDashboardStats,
+  getWeeklyVolume,
+  getRecentSessions,
+  getE1RMHistory,
+  getExerciseBestE1RM,
+  getTrackedExercises,
+} from '@/lib/queries';
 import { fmtKg, fmtDate, muscleLabel } from '@/lib/format';
 
-const MAIN_LIFTS = ['Barbell Back Squat', 'Barbell Bench Press', 'Barbell Row', 'Overhead Press'];
 const MEV = 8;
 const MRV = 22;
 const SCALE = 30;
@@ -69,32 +76,34 @@ function statusChip(status: string) {
   return <span className="chip">Planned</span>;
 }
 
-export default async function ProgressPage() {
+export default async function ProgressPage({
+  searchParams,
+}: {
+  searchParams: Promise<{ exercise?: string }>;
+}) {
   const user = await requireUser();
-  const stats = await getDashboardStats(user.id);
-  const volume = await getWeeklyVolume(user.id);
-  const sessions = await getRecentSessions(user.id, 12);
-  const exercises = await getExercises();
-
-  const lifts = await Promise.all(
-    MAIN_LIFTS.map(async (name) => {
-      const ex = exercises.find((e) => e.name === name);
-      if (!ex) return null;
-      const [history, best] = await Promise.all([
-        getE1RMHistory(user.id, ex.id, 10),
-        getExerciseBestE1RM(user.id, ex.id),
-      ]);
-      return { name, history: [...history].reverse(), best };
-    }),
-  ).then((rows) => rows.filter((r): r is NonNullable<typeof r> => r !== null && r.history.length > 0));
-
-  const doneSessions = sessions.filter((s) => s.status === 'done').length;
+  const { exercise } = await searchParams;
+  const [stats, volume, recentAll, tracked] = await Promise.all([
+    getDashboardStats(user.id),
+    getWeeklyVolume(user.id),
+    getRecentSessions(user.id, 12),
+    getTrackedExercises(user.id),
+  ]);
+  const sessions = recentAll.filter((s) => s.status !== 'planned').slice(0, 10);
+  const selected = tracked.find((t) => t.id === exercise) ?? tracked[0] ?? null;
+  const [historyDesc, best] = selected
+    ? await Promise.all([
+        getE1RMHistory(user.id, selected.id, 10),
+        getExerciseBestE1RM(user.id, selected.id),
+      ])
+    : [[], 0];
+  const history = [...historyDesc].reverse();
 
   return (
     <AppShell active="/progress">
       <div className="topline">
         <span>Progress · {user.name}</span>
-        <span>{doneSessions} sessions on file</span>
+        <span>{stats.sessionsTotal} {stats.sessionsTotal === 1 ? 'workout' : 'workouts'} on file</span>
       </div>
 
       <div className="page-head">
@@ -102,22 +111,22 @@ export default async function ProgressPage() {
           <p className="eyebrow">The ledger</p>
           <h1 className="page-title">Progress.</h1>
           <p className="page-sub">
-            Only logged sets count. Volume is hard sets (RIR ≤ 4) from the last
-            seven days; e1RM is Epley from your best set per day.
+            Every logged set counts. Pick any exercise to see its estimated 1RM
+            trend, and see where your weekly hard sets land by muscle.
           </p>
         </div>
       </div>
 
       <div className="readout">
         <div className="readout-cell">
-          <div className="readout-k">Sessions · 7 days</div>
-          <div className="readout-v">{String(stats.sessionsThisWeek).padStart(2, '0')}</div>
-          <div className="readout-sub">Completed</div>
+          <div className="readout-k">Workouts</div>
+          <div className="readout-v">{String(stats.sessionsTotal).padStart(2, '0')}</div>
+          <div className="readout-sub">All time</div>
         </div>
         <div className="readout-cell">
-          <div className="readout-k">Hard sets · 7 days</div>
-          <div className="readout-v">{String(stats.totalSets).padStart(2, '0')}</div>
-          <div className="readout-sub">All muscles</div>
+          <div className="readout-k">Workouts · 7 days</div>
+          <div className="readout-v">{String(stats.sessionsThisWeek).padStart(2, '0')}</div>
+          <div className="readout-sub">Completed</div>
         </div>
         <div className="readout-cell">
           <div className="readout-k">Tonnage · 7 days</div>
@@ -125,9 +134,9 @@ export default async function ProgressPage() {
           <div className="readout-sub">Weight × reps</div>
         </div>
         <div className="readout-cell">
-          <div className="readout-k">Lifts tracked</div>
-          <div className="readout-v">{String(lifts.length).padStart(2, '0')}</div>
-          <div className="readout-sub">e1RM trends</div>
+          <div className="readout-k">Exercises tracked</div>
+          <div className="readout-v">{String(tracked.length).padStart(2, '0')}</div>
+          <div className="readout-sub">With logged sets</div>
         </div>
       </div>
 
@@ -135,7 +144,7 @@ export default async function ProgressPage() {
         <section aria-labelledby="volume-title">
           <div className="sec-head">
             <h2 id="volume-title" className="sec-title">Hard sets by muscle</h2>
-            <span className="sec-meta">Last 7 days</span>
+            <span className="sec-meta">Last 7 days · {stats.totalSets} sets</span>
           </div>
           {volume.length === 0 ? (
             <div className="empty" style={{ marginTop: 16 }}>
@@ -175,29 +184,96 @@ export default async function ProgressPage() {
 
         <section aria-labelledby="e1rm-title">
           <div className="sec-head">
-            <h2 id="e1rm-title" className="sec-title">e1RM trends</h2>
+            <h2 id="e1rm-title" className="sec-title">Estimated 1RM</h2>
             <span className="sec-meta">Epley estimate</span>
           </div>
-          <div className="panel" style={{ marginTop: 16, padding: '0 16px' }}>
-            {lifts.length === 0 ? (
-              <div className="empty-chart" style={{ margin: '16px 0' }}>
-                Log the main lifts to build a trend. Best set per day, last 10 sessions.
-              </div>
-            ) : (
-              lifts.map((lift) => <LiftChart key={lift.name} {...lift} />)
-            )}
-          </div>
+          {tracked.length === 0 || !selected ? (
+            <div className="empty" style={{ marginTop: 16 }}>
+              <p className="empty-sub">
+                Log a completed set for any exercise and its trend will appear here.
+              </p>
+            </div>
+          ) : (
+            <div className="panel" style={{ marginTop: 16, padding: '0 16px 12px' }}>
+              <form method="get" action="/progress" className="trend-picker">
+                <label htmlFor="exercise-select" className="eyebrow">Exercise</label>
+                <select
+                  key={selected.id}
+                  id="exercise-select"
+                  name="exercise"
+                  className="inp"
+                  defaultValue={selected.id}
+                >
+                  {tracked.map((ex) => (
+                    <option key={ex.id} value={ex.id}>{ex.name}</option>
+                  ))}
+                </select>
+                <button type="submit" className="btn btn-sm">View trend</button>
+              </form>
+              {history.length > 0 ? (
+                <LiftChart name={selected.name} best={best} history={history} />
+              ) : (
+                <div className="empty-chart" style={{ margin: '16px 0' }}>
+                  This exercise doesn’t have completed sets yet.
+                </div>
+              )}
+              <p className="hint" style={{ marginTop: 10, lineHeight: 1.6 }}>
+                Best set per day, up to the last 10 training days. e1RM = weight × (1 + reps ÷ 30).
+              </p>
+            </div>
+          )}
         </section>
       </div>
 
+      <section className="sec" aria-labelledby="tracked-title">
+        <div className="sec-head">
+          <h2 id="tracked-title" className="sec-title">Tracked exercises</h2>
+          <span className="sec-meta">{tracked.length} exercises · pick one to chart</span>
+        </div>
+        {tracked.length === 0 ? (
+          <div className="empty" style={{ marginTop: 16 }}>
+            <p className="empty-sub">No completed sets yet. Log a workout and your exercises will show up here.</p>
+          </div>
+        ) : (
+          <div className="tbl-wrap">
+            <table className="tbl">
+              <thead>
+                <tr>
+                  <th>Exercise</th>
+                  <th>Primary muscle</th>
+                  <th className="num">Sets logged</th>
+                  <th className="num">Best e1RM</th>
+                  <th className="num">Last done</th>
+                </tr>
+              </thead>
+              <tbody>
+                {tracked.map((ex) => (
+                  <tr key={ex.id} className={ex.id === selected?.id ? 'row-selected' : undefined}>
+                    <td>
+                      <Link href={`/progress?exercise=${encodeURIComponent(ex.id)}#e1rm-title`} className="cell-title">
+                        {ex.name}
+                      </Link>
+                    </td>
+                    <td className="dim">{ex.primary_muscles.map(muscleLabel).join(' / ')}</td>
+                    <td className="num mono">{ex.set_count}</td>
+                    <td className="num mono">{fmtKg(ex.best_e1rm)} kg</td>
+                    <td className="num mono">{fmtDate(ex.last_date)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </section>
+
       <section className="sec" aria-labelledby="history-title">
         <div className="sec-head">
-          <h2 id="history-title" className="sec-title">Session history</h2>
+          <h2 id="history-title" className="sec-title">Workout history</h2>
           <span className="sec-meta">Last {sessions.length}</span>
         </div>
         {sessions.length === 0 ? (
           <div className="empty" style={{ marginTop: 16 }}>
-            <p className="empty-sub">No sessions yet. Open Today and start the first one.</p>
+            <p className="empty-sub">No workouts yet. Open Today and start the first one.</p>
           </div>
         ) : (
           <div className="tbl-wrap">
@@ -205,9 +281,10 @@ export default async function ProgressPage() {
               <thead>
                 <tr>
                   <th>Date</th>
-                  <th>Day</th>
-                  <th>Block</th>
-                  <th className="num">Week</th>
+                  <th>Workout</th>
+                  <th className="num">Exercises</th>
+                  <th className="num">Sets</th>
+                  <th className="num">Volume</th>
                   <th className="num">Status</th>
                 </tr>
               </thead>
@@ -215,9 +292,15 @@ export default async function ProgressPage() {
                 {sessions.map((s) => (
                   <tr key={s.id}>
                     <td className="mono">{fmtDate(s.date)}</td>
-                    <td className="cell-title">{s.day_name}</td>
-                    <td className="dim">{s.mesocycle_name}</td>
-                    <td className="num mono">{String(s.week).padStart(2, '0')}</td>
+                    <td>
+                      <Link href={`/workout/${s.id}`} className="cell-title">{s.day_name}</Link>
+                      <div className="cell-sub">
+                        {s.mesocycle_name}{s.week ? ` · W${String(s.week).padStart(2, '0')}` : ''}
+                      </div>
+                    </td>
+                    <td className="num mono">{s.exercise_count ?? 0}</td>
+                    <td className="num mono">{s.set_count ?? 0}</td>
+                    <td className="num mono">{fmtKg(s.volume ?? 0)} kg</td>
                     <td className="num">{statusChip(s.status)}</td>
                   </tr>
                 ))}
