@@ -1,5 +1,4 @@
 import Link from 'next/link';
-import { redirect } from 'next/navigation';
 import LedgerSections from '@/components/ledger-sections';
 import ScrollStage from '@/components/scroll-stage';
 import { getAuthUser } from '@/lib/auth';
@@ -11,7 +10,6 @@ export default async function Home({
   searchParams: Promise<{ deleted?: string }>;
 }) {
   const user = await getAuthUser();
-  if (user) redirect('/today');
   const { deleted } = await searchParams;
 
   return (
@@ -30,8 +28,14 @@ export default async function Home({
           <a href="#ledger">Ledger</a>
         </nav>
         <div className="lp-top-actions">
-          <Link href="/login" className="btn btn-ghost">Sign in</Link>
-          <Link href="/register" className="btn btn-primary">Start free</Link>
+          {user ? (
+            <Link href="/today" className="btn btn-primary">Open app</Link>
+          ) : (
+            <>
+              <Link href="/login" className="btn btn-ghost">Sign in</Link>
+              <Link href="/register" className="btn btn-primary">Start free</Link>
+            </>
+          )}
         </div>
       </header>
 
@@ -53,7 +57,7 @@ export default async function Home({
           <a href="#ledger">Ledger</a>
           <Link href="/privacy">Privacy</Link>
           <Link href="/terms">Terms</Link>
-          <Link href="/login">Sign in</Link>
+          {user ? <Link href="/today">Open app</Link> : <Link href="/login">Sign in</Link>}
         </nav>
         <span>
           Built for people who log their sets. ·{' '}
