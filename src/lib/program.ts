@@ -1,4 +1,4 @@
-import { queryOne, query } from './db';
+import { queryOne, query, todayDate } from './db';
 import { getPrescriptionsForDay, type AssignmentRow, type RxRow, type SessionRow } from './queries';
 
 export type DaySlot = {
@@ -8,8 +8,8 @@ export type DaySlot = {
 };
 
 export function getWeekNumber(startDate: string, today: string, totalWeeks: number): number {
-  const s = new Date(startDate + 'T00:00:00').getTime();
-  const t = new Date(today + 'T00:00:00').getTime();
+  const s = new Date(startDate + 'T00:00:00Z').getTime();
+  const t = new Date(today + 'T00:00:00Z').getTime();
   const diffDays = Math.floor((t - s) / 86400000);
   const week = Math.floor(Math.max(0, diffDays) / 7) + 1;
   return Math.min(week, totalWeeks + 1);
@@ -46,7 +46,7 @@ export async function getTodayPlan(userId: string): Promise<TodayPlan | null> {
   );
   if (!assignment) return null;
 
-  const today = new Date().toISOString().slice(0, 10);
+  const today = todayDate();
   const week = getWeekNumber(assignment.start_date, today, assignment.weeks);
   const isComplete = week > assignment.weeks;
   const clampedWeek = Math.min(week, assignment.weeks);

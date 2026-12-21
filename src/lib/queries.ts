@@ -8,7 +8,8 @@ export async function getWorkspacesForUser(userId: string): Promise<WorkspaceRow
   return query<WorkspaceRow>(
     `SELECT w.id, w.name, w.invite_code, m.role
      FROM memberships m JOIN workspaces w ON w.id = m.workspace_id
-     WHERE m.user_id = $1 ORDER BY w.created_at DESC`,
+     WHERE m.user_id = $1
+     ORDER BY (w.owner_id = $1) DESC, (m.role = 'coach') DESC, m.joined_at DESC, w.id`,
     [userId],
   );
 }

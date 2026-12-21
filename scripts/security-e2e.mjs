@@ -40,6 +40,9 @@ function ok(name, cond, extra = '') {
 function decode(s) {
   return s.replace(/&quot;/g, '"').replace(/&#x27;/g, "'").replace(/&#39;/g, "'").replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>');
 }
+function plainText(html) {
+  return decode(html.replace(/<!--[\s\S]*?-->/g, '').replace(/<[^>]+>/g, ' ')).replace(/\s+/g, ' ');
+}
 function formsOf(html) {
   return [...html.matchAll(/<form\b[^>]*>([\s\S]*?)<\/form>/g)].map((m) => m[1]);
 }
@@ -119,19 +122,38 @@ try {
   r = await A.req('/');
   ok('signed-in visitor still sees landing', r.status === 200 && r.text.includes('The bar does not move') && r.text.includes('Open app'), `status ${r.status}`);
 
+  const rowA = await db.query('SELECT id FROM users WHERE email = $1', [EMAIL_A]);
+  const idA = rowA.rows[0].id;
+  const wsA = (await db.query('SELECT id FROM workspaces WHERE owner_id = $1 LIMIT 1', [idA])).rows[0].id;
+  const freshA = (await db.query(
+    `SELECT
+       (SELECT count(*)::int FROM workout_sessions WHERE athlete_id = $1) AS sessions,
+       (SELECT count(*)::int FROM set_logs sl JOIN workout_sessions s ON s.id = sl.session_id WHERE s.athlete_id = $1) AS logs,
+       (SELECT to_char(start_date, 'YYYY-MM-DD') FROM assignments WHERE athlete_id = $1 AND active LIMIT 1) AS start_date,
+       (SELECT count(*)::int FROM memberships WHERE user_id = $1 AND workspace_id = $2 AND role = 'coach') AS coach_memberships`,
+    [idA, wsA],
+  )).rows[0];
+  ok('new account starts with zero sessions', freshA?.sessions === 0, JSON.stringify(freshA));
+  ok('new account starts with zero set logs', freshA?.logs === 0, JSON.stringify(freshA));
+  ok('new account assignment starts today', freshA?.start_date === TODAY, JSON.stringify(freshA));
+  ok('new account owns a personal coach workspace', freshA?.coach_memberships === 1, JSON.stringify(freshA));
+  r = await A.req('/today');
+  ok('fresh account today shows week 1 and start session', r.status === 200 && plainText(r.text).includes('Hypertrophy Block A · W01') && plainText(r.text).includes('Start session'), `status ${r.status}`);
+  r = await A.req('/progress');
+  ok('fresh account progress has no sample history', r.status === 200 && plainText(r.text).includes('0 sessions on file') && plainText(r.text).includes('No sessions yet.'), `status ${r.status}`);
+  r = await A.req('/settings');
+  ok('fresh account settings shows own profile', r.status === 200 && plainText(r.text).includes(EMAIL_A) && plainText(r.text).includes('0 sessions'), `status ${r.status}`);
+
   // --- Coach views ---
   r = await A.req('/plan');
   const blockId = /href="\/plan\/(meso_[^"]+)"/.exec(r.text)?.[1] ?? '';
-  ok('coach sees seeded plan block', !!blockId, `status ${r.status}`);
+  ok('new account gets starter plan block', !!blockId, `status ${r.status}`);
   r = await A.req(`/plan/${blockId}`);
   ok('coach plan page shows AssignForm', r.status === 200 && r.text.includes('Assign mesocycle') && r.text.includes('name="mesocycleId"'));
   r = await A.req('/coach');
   const inviteCode = /<div class="invite-code">([^<]+)<\/div>/.exec(r.text)?.[1] ?? '';
   ok('invite code is 12 lowercase alnum chars', /^[a-z0-9]{12}$/.test(inviteCode), inviteCode);
   ok('coach roster shows emails', r.text.includes('<th>Email</th>'));
-  const rowA = await db.query('SELECT id FROM users WHERE email = $1', [EMAIL_A]);
-  const idA = rowA.rows[0].id;
-  const wsA = (await db.query('SELECT id FROM workspaces WHERE owner_id = $1 LIMIT 1', [idA])).rows[0].id;
 
   // --- Login enumeration + rate limit ---
   const attacker = new Client('10.99.0.2');
@@ -157,6 +179,15 @@ try {
   ok('non-member gets 404 for other workspace plan', r.status === 404, `status ${r.status}`);
   const rowB = await db.query('SELECT id FROM users WHERE email = $1', [EMAIL_B]);
   const idB = rowB.rows[0].id;
+  const freshB = (await db.query(
+    `SELECT
+       (SELECT count(*)::int FROM workout_sessions WHERE athlete_id = $1) AS sessions,
+       (SELECT to_char(start_date, 'YYYY-MM-DD') FROM assignments WHERE athlete_id = $1 AND active LIMIT 1) AS start_date`,
+    [idB],
+  )).rows[0];
+  ok('every new account starts clean today', freshB?.sessions === 0 && freshB?.start_date === TODAY, JSON.stringify(freshB));
+  r = await B.req('/settings');
+  ok('second user settings only shows their own account', r.status === 200 && r.text.includes(EMAIL_B) && !r.text.includes(EMAIL_A), `status ${r.status}`);
 
   // --- Athlete C joins A's workspace ---
   C = new Client('10.99.0.5');
@@ -173,10 +204,14 @@ try {
   r = await C.req(`/plan/${blockId}`);
   ok('athlete member can view workspace block', r.status === 200);
   ok('athlete does not get AssignForm', r.text.includes('Only workspace coaches can assign blocks.') && !r.text.includes('name="mesocycleId"'), r.text.slice(0, 200));
+  ok('athlete block view hides other member emails', !r.text.includes(EMAIL_A) && !r.text.includes(EMAIL_B), r.text.slice(0, 200));
+  r = await C.req('/coach');
+  ok('joined user keeps personal workspace access', r.status === 200 && decode(r.text).includes("Sec C's Training") && !r.text.includes(EMAIL_A) && !r.text.includes(EMAIL_B), `status ${r.status}`);
 
   // C uses their own coach plan page action ID to try assigning A's block to themselves
   const ownPlan = await C.req('/plan');
   const ownBlock = /href="\/plan\/(meso_[^"]+)"/.exec(ownPlan.text)?.[1] ?? '';
+  ok('joined user keeps personal plan visible', !!ownBlock && ownBlock !== blockId, ownBlock);
   const ownPlanForm = await pageForm(C, `/plan/${ownBlock}`, 'name="mesocycleId"');
   ok('C has their own coach assign form for action reuse test', ownPlanForm.idx >= 0 && ownPlanForm.fields.length > 0);
   const fdAssign = new FormData();
@@ -278,11 +313,12 @@ try {
   ok('double finish is a no-op', doneRow2.note.startsWith('first-note-'), `note=${doneRow2.note?.slice(0, 30)}`);
 
   // --- Export: CSV injection neutralised, rate limited ---
-  const aSession = (await db.query(`SELECT ws.id AS sid FROM workout_sessions ws JOIN assignments a ON a.id = ws.assignment_id JOIN mesocycles m ON m.id = a.mesocycle_id WHERE m.workspace_id = $1 AND ws.status = 'done' LIMIT 1`, [wsA])).rows[0];
-  await db.query(`UPDATE workout_sessions SET note = $1 WHERE id = $2`, [`=HYPERLINK("http://evil.example","x")`, aSession.sid]);
+  const cSession = (await db.query(`SELECT ws.id AS sid FROM workout_sessions ws JOIN assignments a ON a.id = ws.assignment_id JOIN mesocycles m ON m.id = a.mesocycle_id WHERE m.workspace_id = $1 AND ws.athlete_id = $2 AND ws.status = 'done' LIMIT 1`, [wsA, idC])).rows[0];
+  ok('done session available for export', !!cSession?.sid);
+  await db.query(`UPDATE workout_sessions SET note = $1 WHERE id = $2`, [`=HYPERLINK("http://evil.example","x")`, cSession.sid]);
   let exportStatuses = [], lastExport = null;
   for (let i = 0; i < 11; i++) {
-    const rr = await A.req('/api/export');
+    const rr = await C.req('/api/export');
     exportStatuses.push(rr.status);
     lastExport = rr;
     if (i === 0) ok('export CSV neutralises formula injection', rr.text.includes(`"'=HYPERLINK`) && !rr.text.includes('\n"=HYPERLINK'), rr.text.split('\n').find((l) => l.includes('HYPERLINK'))?.slice(0, 120));

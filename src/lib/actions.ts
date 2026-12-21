@@ -13,7 +13,7 @@ import {
   verifyPassword,
   DUMMY_PASSWORD_HASH,
 } from './auth';
-import { ensureBuiltinExercises, seedDemoWorkspace } from './seed';
+import { ensureBuiltinExercises, createStarterWorkspace } from './seed';
 import { computeProgression, roundLoad } from './engine/progression';
 import { getLastSessionSetsForPrescription } from './queries';
 import { clientIp, rateLimitDb } from './rate-limit';
@@ -97,11 +97,20 @@ export async function registerAction(_prev: ActionState, formData: FormData): Pr
   const userId = uid('usr');
   const passwordHash = await hashPassword(passParsed.data);
   const verificationRequired = isEmailConfigured();
-  await queryRun(
-    'INSERT INTO users (id,name,email,password_hash,email_verification_required) VALUES ($1,$2,$3,$4,$5)',
-    [userId, name, email, passwordHash, verificationRequired],
-  );
-  await seedDemoWorkspace(userId, name);
+  try {
+    await withTx(async (client) => {
+      await client.query(
+        'INSERT INTO users (id,name,email,password_hash,email_verification_required) VALUES ($1,$2,$3,$4,$5)',
+        [userId, name, email, passwordHash, verificationRequired],
+      );
+      await createStarterWorkspace(client, userId, name);
+    });
+  } catch (err) {
+    if ((err as { code?: string }).code === '23505') {
+      return { error: 'An account with this email already exists.' };
+    }
+    throw err;
+  }
   await createSession(userId);
   if (verificationRequired) {
     try {

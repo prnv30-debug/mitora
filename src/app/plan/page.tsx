@@ -137,7 +137,7 @@ export default async function PlanPage() {
                   <tr key={a.id}>
                     <td>
                       <div className="cell-title">{a.athlete_name}</div>
-                      <div className="cell-sub">{a.athlete_email}</div>
+                      {ws.role === 'coach' && <div className="cell-sub">{a.athlete_email}</div>}
                     </td>
                     <td>
                       <Link href={`/plan/${a.mesocycle_id}`} className="link">{a.mesocycle_name}</Link>

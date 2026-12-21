@@ -73,8 +73,8 @@ export default async function LoginPage({
             New here? <Link href="/register">Create an account →</Link>
           </p>
           <p className="hint" style={{ marginTop: 14 }}>
-            New accounts open with a 5-week push / pull / legs block and three
-            weeks of completed history already in the ledger.
+            New accounts open with a clean ledger and a 5-week push / pull /
+            legs block dated today.
           </p>
           <p className="auth-legal">
             By signing in you agree to the <Link href="/terms">Terms</Link> and{' '}

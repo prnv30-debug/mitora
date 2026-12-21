@@ -1,4 +1,4 @@
-import { redirect } from 'next/navigation';
+import Link from 'next/link';
 import { AppShell } from '@/components/shell';
 import { requireUser } from '@/lib/auth';
 import { getWorkspacesForUser, getExercises } from '@/lib/queries';
@@ -9,8 +9,25 @@ export default async function NewMesocyclePage() {
   const user = await requireUser();
   await ensureBuiltinExercises();
   const workspaces = await getWorkspacesForUser(user.id);
-  const ws = workspaces[0];
-  if (!ws) redirect('/today');
+  const ws = workspaces.find((w) => w.role === 'coach');
+  if (!ws) {
+    return (
+      <AppShell active="/plan">
+        <div className="topline">
+          <span>Plan · New block</span>
+          <span>No coach workspace</span>
+        </div>
+        <div className="empty" style={{ marginTop: 16 }}>
+          <h2 className="empty-title">Set up a workspace first</h2>
+          <p className="empty-sub" style={{ maxWidth: 460, margin: '0 auto 18px' }}>
+            Blocks belong to a workspace. Create your own or join one with an
+            invite code, then come back to the builder.
+          </p>
+          <Link href="/coach" className="btn btn-primary">Go to coach</Link>
+        </div>
+      </AppShell>
+    );
+  }
   const exercises = await getExercises();
 
   return (

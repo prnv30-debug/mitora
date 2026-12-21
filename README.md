@@ -25,7 +25,7 @@ blocks in a builder, assign them, and track adherence.
 - **Progress** — adherence stats, weekly hard-set volume per muscle, e1RM sparklines, session history
 - **Coach** — workspace roster with adherence, invite code, workspace create/join
 - **Landing** — dark performance-console story page with sample ledger, protocol rules, receipts, and sample table
-- **Auth** — register seeds a demo workspace, a 5-week Hypertrophy Block A with 22 built-in exercises, and three weeks of completed history (9 sessions, week 4 in progress); passwords require 10+ characters and reject common choices; login/logout is rate limited per IP, account and pair; optional email verification (24-hour single-use link) and password reset (30-minute single-use link, invalidates all sessions) activate when an email provider is configured
+- **Auth** — register atomically creates an isolated personal workspace and a clean 5-week Hypertrophy Block A assigned to start today, with zero sessions or sample history; passwords require 10+ characters and reject common choices; login/logout is rate limited per IP, account and pair; optional email verification (24-hour single-use link) and password reset (30-minute single-use link, invalidates all sessions) activate when an email provider is configured
 - **Settings** — profile summary with email verification status and resend, CSV export of every logged set (`/api/export`), self-serve account deletion confirmed by email and current password (removes owned workspaces and all user data)
 - **Legal** — privacy policy and terms of use, linked from landing, auth, and footers
 
@@ -72,7 +72,7 @@ random 256-bit values stored only as SHA-256 hashes, single-use, and expire in
 | `npm run build` / `npm start` | Production build / serve |
 | `npm run lint` | ESLint |
 | `npm test` | Progression engine tests (`node --test`, 7 tests) |
-| `npm run test:security` | 57-check security E2E against a local server (destructive, localhost only) |
+| `npm run test:security` | 71-check security E2E against a local server (destructive, localhost only) |
 | `npm run test:csp` | 54-check header/CSP/nonce plus headless Chrome hydration and console check |
 | `npm run test:email` | 45-check email auth E2E on an isolated local server with a mocked Resend API (requires `npm run build`; local DB only) |
 | `npm run db:migrate` | Apply `db/schema.sql` |
@@ -119,14 +119,14 @@ monitors production health and security headers.
 
 Security reports: see [SECURITY.md](SECURITY.md) or the WhatsApp link in the app footer.
 
-- **Access control** — every workspace, block, assignment, session, set and export query is scoped to the signed-in user's membership or athlete id; role checks require `coach` for building/assigning blocks and hide emails/invite codes from athletes
+- **Access control** — every workspace, block, assignment, session, set and export query is scoped to the signed-in user's membership or athlete id; personal workspaces stay primary in navigation; role checks require `coach` for building/assigning blocks and hide emails/invite codes from athletes
 - **Sessions & passwords** — bcrypt cost 12, dummy-hash comparison for unknown emails (no timing enumeration), session rotation on login, httpOnly/Secure/SameSite=Lax cookie, expired-session cleanup
 - **Rate limiting** — atomic Postgres upsert (`rate_limits`, hashed keys) on register, login (IP + account + pair), password-reset requests (IP + email), reset/verification consumption and resends, invite joins, block building, assignment, set logging, export and account deletion; per-instance memory fallback if the DB is unreachable
 - **Email auth** — optional Resend/Brevo delivery; 256-bit reset/verification tokens stored only as SHA-256 hashes, single-use and expiring (30 min / 24 h); reset links require POST confirmation, invalidate every session, and mark email ownership verified; reset requests return a generic response; verification resends are rate limited; templates HTML-escape user names
 - **Headers & CSP** — nonce-based `script-src 'strict-dynamic'` CSP generated per request in `src/proxy.ts`; HSTS, frame denial, nosniff, COOP/CORP, referrer and permissions policies in `next.config.ts`
 - **API hardening** — `/api/log-set` checks Origin/`Sec-Fetch-Site` and JSON content type, verifies prescription ownership, caps `setIndex` to the prescribed sets and rejects edits to finished sessions; export neutralises CSV formula injection
 - **Supply chain** — Dependabot for npm and GitHub Actions, pinned Action SHAs with repository-enforced SHA pinning, read-only CI token, `npm audit --omit=dev` in CI (`0 vulnerabilities`), secret scanning + push protection, private vulnerability reporting, and a protected `main` branch
-- **Regression tests** — `scripts/security-e2e.mjs` (57 checks for auth, IDOR/roles, rate limits, API origin/content checks, export safety, account deletion), `scripts/email-e2e.mjs` (45 checks for reset/verification tokens, single-use/expiry, delivery, escaping, resend/session revocation), and `scripts/csp-check.mjs` (54 header/nonce checks plus hydration/console checks across the auth pages in headless Chrome) all run in CI
+- **Regression tests** — `scripts/security-e2e.mjs` (71 checks for fresh onboarding/account isolation, auth, IDOR/roles, rate limits, API origin/content checks, export safety, account deletion), `scripts/email-e2e.mjs` (45 checks for reset/verification tokens, single-use/expiry, delivery, escaping, resend/session revocation), and `scripts/csp-check.mjs` (54 header/nonce checks plus hydration/console checks across the auth pages in headless Chrome) all run in CI
 
 Operational notes: secrets stay in Vercel env vars (`.env*` is gitignored); rotate `DATABASE_URL` or email provider keys if they ever leak. See [RUNBOOK.md](RUNBOOK.md) for deploy, rollback, backup/restore, credential rotation and incident procedures. Neon Free includes automatic 6-hour instant restore (longer windows are paid); manual `pg_dump` backups and restore drills are documented in the runbook. Password reset and email verification are implemented and activate once email delivery is configured; 2FA and error monitoring still require external account actions.
 
