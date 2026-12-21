@@ -2745,7 +2745,8 @@ p {
 }
 .lp-foot-links {
   display: flex;
-  gap: 20px;
+  flex-wrap: wrap;
+  gap: 8px 20px;
 }
 .lp-foot-links a:hover {
   color: var(--volt);
