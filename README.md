@@ -1,9 +1,10 @@
 # Mitora — Training Ledger
 
-A full-stack training log and mesocycle planner. Athletes run written blocks with
-weekly RIR targets; the app applies a deterministic progression protocol to
-prescribed loads after every finished session. Coaches manage a roster, build
-blocks in a builder, assign them, and track adherence.
+A full-stack training log built log-first. Sign in, start a workout, pick any
+exercise from the full library and log sets — no plan required. Progress tracks
+every exercise you log with e1RM trends and weekly hard-set volume. Structured
+blocks remain optional: athletes can run written mesocycles with weekly RIR
+targets and deterministic progression, and coaches can build and assign them.
 
 **Live:** https://mitora-weld.vercel.app
 
@@ -18,14 +19,15 @@ blocks in a builder, assign them, and track adherence.
 
 ## Features
 
-- **Today** — current block week, RIR target, session ledger, start/skip session
-- **Workout** — live set logging (`/api/log-set`), previous-exposure column, rest timer, PR toast, undo set, session notes, finish with progression applied
+- **Today** — one Start/Resume workout action, all-time and seven-day readouts, recent workouts, and an optional plan card when an active block is assigned
+- **Workout (freeform)** — start a workout and pick from the full built-in exercise library with search and muscle filters; log sets with previous-session defaults, auto-extending rows, rest timer, PR toast, optional note, finish or discard
+- **Workout (planned)** — live set logging (`/api/log-set`), previous-exposure column, rest timer, PR toast, undo set, session notes, finish with progression applied
 - **Progression engine** — +1 step when every set hits rep max at target RIR, hold reps/load otherwise, −5% after two consecutive misses; final week is a deload (display −5%, no load change)
-- **Plan** — block library, block detail with weekly RIR curve, volume per muscle, builder, assign to any workspace member (retires prior active assignment in that workspace)
-- **Progress** — adherence stats, weekly hard-set volume per muscle, e1RM sparklines, session history
+- **Plan (optional)** — block library, block detail with weekly RIR curve, volume per muscle, builder, assign to any workspace member (retires prior active assignment in that workspace)
+- **Progress** — workout counts and tonnage, weekly hard-set volume per muscle, exercise picker with e1RM chart and best estimate for every logged exercise, tracked-exercise and workout history tables
 - **Coach** — workspace roster with adherence, invite code, workspace create/join
 - **Landing** — dark performance-console story page with sample ledger, protocol rules, receipts, and sample table
-- **Auth** — register atomically creates an isolated personal workspace and a clean 5-week Hypertrophy Block A assigned to start today, with zero sessions or sample history; passwords require 10+ characters and reject common choices; login/logout is rate limited per IP, account and pair; optional email verification (24-hour single-use link) and password reset (30-minute single-use link, invalidates all sessions) activate when an email provider is configured
+- **Auth** — register atomically creates an isolated personal workspace with zero plans, sessions or sample history; accounts can log a freeform workout immediately and build/assign plans later; passwords require 10+ characters and reject common choices; login/logout is rate limited per IP, account and pair; optional email verification (24-hour single-use link) and password reset (30-minute single-use link, invalidates all sessions) activate when an email provider is configured
 - **Settings** — profile summary with email verification status and resend, CSV export of every logged set (`/api/export`), self-serve account deletion confirmed by email and current password (removes owned workspaces and all user data)
 - **Legal** — privacy policy and terms of use, linked from landing, auth, and footers
 
@@ -72,7 +74,7 @@ random 256-bit values stored only as SHA-256 hashes, single-use, and expire in
 | `npm run build` / `npm start` | Production build / serve |
 | `npm run lint` | ESLint |
 | `npm test` | Progression engine tests (`node --test`, 7 tests) |
-| `npm run test:security` | 71-check security E2E against a local server (destructive, localhost only) |
+| `npm run test:security` | 102-check security E2E against a local server (destructive, localhost only) |
 | `npm run test:csp` | 54-check header/CSP/nonce plus headless Chrome hydration and console check |
 | `npm run test:email` | 45-check email auth E2E on an isolated local server with a mocked Resend API (requires `npm run build`; local DB only) |
 | `npm run db:migrate` | Apply `db/schema.sql` |
@@ -124,9 +126,9 @@ Security reports: see [SECURITY.md](SECURITY.md) or the WhatsApp link in the app
 - **Rate limiting** — atomic Postgres upsert (`rate_limits`, hashed keys) on register, login (IP + account + pair), password-reset requests (IP + email), reset/verification consumption and resends, invite joins, block building, assignment, set logging, export and account deletion; per-instance memory fallback if the DB is unreachable
 - **Email auth** — optional Resend/Brevo delivery; 256-bit reset/verification tokens stored only as SHA-256 hashes, single-use and expiring (30 min / 24 h); reset links require POST confirmation, invalidate every session, and mark email ownership verified; reset requests return a generic response; verification resends are rate limited; templates HTML-escape user names
 - **Headers & CSP** — nonce-based `script-src 'strict-dynamic'` CSP generated per request in `src/proxy.ts`; HSTS, frame denial, nosniff, COOP/CORP, referrer and permissions policies in `next.config.ts`
-- **API hardening** — `/api/log-set` checks Origin/`Sec-Fetch-Site` and JSON content type, verifies prescription ownership, caps `setIndex` to the prescribed sets and rejects edits to finished sessions; export neutralises CSV formula injection
+- **API hardening** — `/api/log-set` checks Origin/`Sec-Fetch-Site` and JSON content type, verifies session ownership, accepts exactly one of `prescriptionId` (planned session, capped to prescribed sets) or `sessionExerciseId` (freeform session, exercise must belong to the session), and rejects edits to finished sessions; export neutralises CSV formula injection and supports freeform rows
 - **Supply chain** — Dependabot for npm and GitHub Actions, pinned Action SHAs with repository-enforced SHA pinning, read-only CI token, `npm audit --omit=dev` in CI (`0 vulnerabilities`), secret scanning + push protection, private vulnerability reporting, and a protected `main` branch
-- **Regression tests** — `scripts/security-e2e.mjs` (71 checks for fresh onboarding/account isolation, auth, IDOR/roles, rate limits, API origin/content checks, export safety, account deletion), `scripts/email-e2e.mjs` (45 checks for reset/verification tokens, single-use/expiry, delivery, escaping, resend/session revocation), and `scripts/csp-check.mjs` (54 header/nonce checks plus hydration/console checks across the auth pages in headless Chrome) all run in CI
+- **Regression tests** — `scripts/security-e2e.mjs` (102 checks for log-first onboarding/account isolation, freeform picker/logging/finish/discard, analytics and export, optional plan builder/assignment, auth, IDOR/roles, rate limits, API origin/content checks, export safety, account deletion), `scripts/email-e2e.mjs` (45 checks for reset/verification tokens, single-use/expiry, delivery, escaping, resend/session revocation), and `scripts/csp-check.mjs` (54 header/nonce checks plus hydration/console checks across the auth pages in headless Chrome) all run in CI
 
 Operational notes: secrets stay in Vercel env vars (`.env*` is gitignored); rotate `DATABASE_URL` or email provider keys if they ever leak. See [RUNBOOK.md](RUNBOOK.md) for deploy, rollback, backup/restore, credential rotation and incident procedures. Neon Free includes automatic 6-hour instant restore (longer windows are paid); manual `pg_dump` backups and restore drills are documented in the runbook. Password reset and email verification are implemented and activate once email delivery is configured; 2FA and error monitoring still require external account actions.
 
@@ -140,6 +142,7 @@ Operational notes: secrets stay in Vercel env vars (`.env*` is gitignored); rota
 - `src/lib/engine/` — pure progression engine and tests
 - `src/lib/{auth,actions,queries,seed,program,format,rate-limit,contact,site,email,email-auth}.ts` — data, server actions, helpers
 - `src/proxy.ts` — per-request CSP nonce
+- `src/app/workout/[sessionId]/` — planned logger plus freeform exercise picker, dynamic set logger, discard flow, rest timer and PR toast
 - `src/app/` — pages (including forgot/reset password and verify email), legal pages, OG/robots/sitemap, and route handlers (`api/{log-set,health,export}`)
 - `src/app/globals.css` — design system (app, landing `.lp-*`, legal)
 - `src/components/` — shell, legal layout

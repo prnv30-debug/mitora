@@ -97,22 +97,35 @@ CREATE TABLE IF NOT EXISTS assignments (
 
 CREATE TABLE IF NOT EXISTS workout_sessions (
   id text PRIMARY KEY,
-  assignment_id text NOT NULL REFERENCES assignments(id) ON DELETE CASCADE,
+  assignment_id text REFERENCES assignments(id) ON DELETE CASCADE,
   athlete_id text NOT NULL REFERENCES users(id),
-  mesocycle_id text NOT NULL REFERENCES mesocycles(id) ON DELETE CASCADE,
-  week integer NOT NULL,
-  day_id text NOT NULL REFERENCES days(id),
+  mesocycle_id text REFERENCES mesocycles(id) ON DELETE CASCADE,
+  week integer,
+  day_id text REFERENCES days(id),
   date date NOT NULL,
   status text NOT NULL DEFAULT 'planned' CHECK (status IN ('planned','in_progress','done','skipped')),
   note text,
   started_at timestamptz,
   finished_at timestamptz
 );
+ALTER TABLE workout_sessions ALTER COLUMN assignment_id DROP NOT NULL;
+ALTER TABLE workout_sessions ALTER COLUMN mesocycle_id DROP NOT NULL;
+ALTER TABLE workout_sessions ALTER COLUMN week DROP NOT NULL;
+ALTER TABLE workout_sessions ALTER COLUMN day_id DROP NOT NULL;
+
+CREATE TABLE IF NOT EXISTS session_exercises (
+  id text PRIMARY KEY,
+  session_id text NOT NULL REFERENCES workout_sessions(id) ON DELETE CASCADE,
+  exercise_id text NOT NULL REFERENCES exercises(id),
+  order_index integer NOT NULL,
+  UNIQUE (session_id, exercise_id)
+);
 
 CREATE TABLE IF NOT EXISTS set_logs (
   id text PRIMARY KEY,
   session_id text NOT NULL REFERENCES workout_sessions(id) ON DELETE CASCADE,
-  prescription_id text NOT NULL REFERENCES prescriptions(id),
+  prescription_id text REFERENCES prescriptions(id),
+  session_exercise_id text REFERENCES session_exercises(id) ON DELETE CASCADE,
   exercise_id text NOT NULL REFERENCES exercises(id),
   set_index integer NOT NULL,
   weight_kg double precision NOT NULL,
@@ -123,6 +136,9 @@ CREATE TABLE IF NOT EXISTS set_logs (
   logged_at timestamptz NOT NULL DEFAULT now(),
   UNIQUE (session_id, prescription_id, set_index)
 );
+ALTER TABLE set_logs ALTER COLUMN prescription_id DROP NOT NULL;
+ALTER TABLE set_logs ADD COLUMN IF NOT EXISTS session_exercise_id text REFERENCES session_exercises(id) ON DELETE CASCADE;
+CREATE UNIQUE INDEX IF NOT EXISTS idx_setlogs_session_exercise_set ON set_logs(session_id, session_exercise_id, set_index);
 
 CREATE INDEX IF NOT EXISTS idx_memberships_user ON memberships(user_id);
 CREATE INDEX IF NOT EXISTS idx_sessions_auth_user ON sessions_auth(user_id);
@@ -130,8 +146,10 @@ CREATE INDEX IF NOT EXISTS idx_days_meso ON days(mesocycle_id);
 CREATE INDEX IF NOT EXISTS idx_rx_day ON prescriptions(day_id);
 CREATE INDEX IF NOT EXISTS idx_assign_athlete ON assignments(athlete_id, active);
 CREATE INDEX IF NOT EXISTS idx_ws_athlete_date ON workout_sessions(athlete_id, date);
+CREATE INDEX IF NOT EXISTS idx_session_exercises_session ON session_exercises(session_id, order_index);
 CREATE INDEX IF NOT EXISTS idx_setlogs_session ON set_logs(session_id);
 CREATE INDEX IF NOT EXISTS idx_setlogs_prescription ON set_logs(prescription_id);
+CREATE INDEX IF NOT EXISTS idx_setlogs_session_exercise ON set_logs(session_exercise_id);
 CREATE INDEX IF NOT EXISTS idx_sessions_auth_expires ON sessions_auth(expires_at);
 
 CREATE TABLE IF NOT EXISTS rate_limits (

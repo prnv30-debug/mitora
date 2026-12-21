@@ -6,11 +6,13 @@ import { fmtKg } from '@/lib/format';
 export type SetState = { weightKg: number; reps: number; rir: number; done: boolean };
 
 export function SetRow({
-  sessionId, prescriptionId, exerciseId, exerciseName, setIndex, initial, prev, restSec, disabled, logId,
+  sessionId, prescriptionId, sessionExerciseId, exerciseId, exerciseName, setIndex, initial, prev, restSec, disabled, logId, onLogged,
 }: {
-  sessionId: string; prescriptionId: string; exerciseId: string; exerciseName: string;
+  sessionId: string; prescriptionId?: string; sessionExerciseId?: string; exerciseId: string; exerciseName: string;
   setIndex: number; initial: SetState; prev?: SetState; restSec: number; disabled: boolean; logId?: string;
+  onLogged?: (state: SetState) => void;
 }) {
+  const targetKey = sessionExerciseId ?? prescriptionId ?? '';
   const [weight, setWeight] = useState(String(initial.weightKg));
   const [reps, setReps] = useState(String(initial.reps));
   const [rir, setRir] = useState(String(initial.rir));
@@ -25,15 +27,13 @@ export function SetRow({
     setErr(null);
     start(async () => {
       try {
+        const payload = sessionExerciseId
+          ? { sessionId, sessionExerciseId, exerciseId, setIndex, weightKg: Number(weight), reps: Number(reps), rir: Number(rir) }
+          : { sessionId, prescriptionId, exerciseId, setIndex, weightKg: Number(weight), reps: Number(reps), rir: Number(rir) };
         const res = await fetch('/api/log-set', {
           method: 'POST',
           headers: { 'content-type': 'application/json' },
-          body: JSON.stringify({
-            sessionId, prescriptionId, exerciseId, setIndex,
-            weightKg: Number(weight),
-            reps: Number(reps),
-            rir: Number(rir),
-          }),
+          body: JSON.stringify(payload),
         });
         const data = await res.json() as { ok?: boolean; error?: string; pr?: boolean; e1rm?: number; logId?: string };
         if (!res.ok || !data.ok) {
@@ -42,13 +42,15 @@ export function SetRow({
         }
         setDone(true);
         if (data.logId) setSavedLogId(data.logId);
+        const detail = { sessionExerciseId, weightKg: Number(weight), reps: Number(reps) };
+        onLogged?.({ weightKg: Number(weight), reps: Number(reps), rir: Number(rir), done: true });
         if (data.pr) {
           setPr(true);
           window.dispatchEvent(new CustomEvent('mitora:pr', {
             detail: { exercise: exerciseName, e1rm: data.e1rm ?? 0 },
           }));
         }
-        window.dispatchEvent(new CustomEvent('mitora:set-logged'));
+        window.dispatchEvent(new CustomEvent('mitora:set-logged', { detail }));
         window.dispatchEvent(new CustomEvent('mitora:rest', { detail: { seconds: restSec } }));
       } catch {
         setErr('Network error — set not saved.');
@@ -76,7 +78,9 @@ export function SetRow({
         setDone(false);
         setPr(false);
         setSavedLogId(undefined);
-        window.dispatchEvent(new CustomEvent('mitora:set-unlogged'));
+        window.dispatchEvent(new CustomEvent('mitora:set-unlogged', {
+          detail: { sessionExerciseId, weightKg: Number(weight), reps: Number(reps) },
+        }));
       } catch {
         setErr('Network error — set not undone.');
       }
@@ -96,9 +100,9 @@ export function SetRow({
         </span>
       </td>
       <td>
-        <label className="sr-only" htmlFor={`w-${prescriptionId}-${setIndex}`}>Weight in kilograms</label>
+        <label className="sr-only" htmlFor={`w-${targetKey}-${setIndex}`}>Weight in kilograms</label>
         <input
-          id={`w-${prescriptionId}-${setIndex}`}
+          id={`w-${targetKey}-${setIndex}`}
           className="set-inp"
           type="number"
           inputMode="decimal"
@@ -111,9 +115,9 @@ export function SetRow({
         />
       </td>
       <td>
-        <label className="sr-only" htmlFor={`r-${prescriptionId}-${setIndex}`}>Repetitions</label>
+        <label className="sr-only" htmlFor={`r-${targetKey}-${setIndex}`}>Repetitions</label>
         <input
-          id={`r-${prescriptionId}-${setIndex}`}
+          id={`r-${targetKey}-${setIndex}`}
           className="set-inp"
           type="number"
           inputMode="numeric"
@@ -125,9 +129,9 @@ export function SetRow({
         />
       </td>
       <td>
-        <label className="sr-only" htmlFor={`rir-${prescriptionId}-${setIndex}`}>Reps in reserve</label>
+        <label className="sr-only" htmlFor={`rir-${targetKey}-${setIndex}`}>Reps in reserve</label>
         <input
-          id={`rir-${prescriptionId}-${setIndex}`}
+          id={`rir-${targetKey}-${setIndex}`}
           className="set-inp"
           type="number"
           inputMode="numeric"

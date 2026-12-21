@@ -8,7 +8,7 @@ import { RegisterForm } from './register-form';
 export const metadata: Metadata = {
   title: 'Create account',
   description:
-    'Start a Mitora training ledger with a clean five-week push / pull / legs block dated today.',
+    'Start a Mitora training ledger: log workouts from the full exercise library and track your progress.',
   alternates: { canonical: '/register' },
 };
 
@@ -33,16 +33,17 @@ export default async function RegisterPage() {
             Write it down. <span className="accent">Then lift it.</span>
           </h1>
           <p className="auth-poster-sub">
-            No streaks to game, no readiness score. A block is planned, sets are
-            logged with RIR, and loads move only when the rules say they move.
+            No streaks to game, no readiness score. Pick exercises from the full
+            library, log sets with RIR, and watch every lift trend. Build a
+            written plan when you want structure.
           </p>
         </div>
 
         <div className="auth-meta">
-          <span>RIR 3 → 2 → 1</span>
-          <span>Top range → +load</span>
-          <span>2 misses → −5%</span>
-          <span>Final week — deload</span>
+          <span>Full exercise library</span>
+          <span>Sets logged with RIR</span>
+          <span>e1RM trends</span>
+          <span>Plans optional</span>
         </div>
       </section>
 
@@ -50,7 +51,7 @@ export default async function RegisterPage() {
         <div className="auth-form-wrap">
           <p className="auth-kicker">New athlete file</p>
           <h2 className="auth-title">Create account</h2>
-          <p className="auth-sub">Start with a clean ledger and a 5-week block dated today.</p>
+          <p className="auth-sub">Start with a clean ledger. Log any workout, any time.</p>
           <RegisterForm />
           <p className="auth-alt">
             Already training? <Link href="/login">Sign in →</Link>

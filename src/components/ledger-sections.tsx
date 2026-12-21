@@ -356,13 +356,13 @@ export default function LedgerSections() {
           <div className={styles.finalCopy}>
             <p className={styles.finalEyebrow} data-reveal="up">Start now</p>
             <h2 id="final-title" className={styles.finalTitle} data-reveal="up">
-              Write the next block.<br />
-              <span>Then do the work.</span>
+              Log the work.<br />
+              <span>See it add up.</span>
             </h2>
             <p className={styles.finalBody} data-reveal="up">
-              New accounts open with a clean ledger and a five-week push / pull
-              / legs block dated today — no sample history, just your first
-              session.
+              New accounts open with a clean ledger. Pick any exercises from the
+              full library and log your first workout — no sample history, no
+              plan required.
             </p>
             <div className={styles.finalCtas} data-reveal="up">
               <Link href="/register" className="btn btn-primary btn-lg">Start free</Link>
