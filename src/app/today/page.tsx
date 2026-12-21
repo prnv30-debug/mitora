@@ -5,6 +5,7 @@ import { getDashboardStats, getRecentSessions } from '@/lib/queries';
 import { getTodayPlan } from '@/lib/program';
 import { startSessionAction } from '@/lib/actions';
 import { fmtKg, fmtDate } from '@/lib/format';
+import { todayDate } from '@/lib/db';
 
 const protocol = [
   {
@@ -25,9 +26,11 @@ const protocol = [
   },
 ];
 
-function todayLabel() {
-  return new Date()
-    .toLocaleDateString('en-GB', { weekday: 'long', day: '2-digit', month: 'short', year: 'numeric' })
+function todayLabel(date: string) {
+  return new Date(`${date}T00:00:00Z`)
+    .toLocaleDateString('en-GB', {
+      weekday: 'long', day: '2-digit', month: 'short', year: 'numeric', timeZone: 'UTC',
+    })
     .toUpperCase();
 }
 
@@ -48,13 +51,13 @@ export default async function TodayPage({
   const stats = await getDashboardStats(user.id);
   const plan = await getTodayPlan(user.id);
   const recent = await getRecentSessions(user.id, 6);
-  const today = new Date().toISOString().slice(0, 10);
+  const today = todayDate();
 
   if (!plan) {
     return (
       <AppShell active="/today">
         <div className="topline">
-          <span>Today · {todayLabel()}</span>
+          <span>Today · {todayLabel(today)}</span>
           <span>No active block</span>
         </div>
         <div className="page-head">
@@ -73,9 +76,9 @@ export default async function TodayPage({
         <div className="empty">
           <h2 className="empty-title">The ledger is empty</h2>
           <p className="empty-sub" style={{ maxWidth: 460, margin: '0 auto 18px' }}>
-            New accounts start with a 5-week push / pull / legs block and three
-            weeks of completed history. Otherwise, write your own block in the
-            builder.
+            No active block. Build a mesocycle, then assign it to yourself from
+            the block page. New accounts start with a clean five-week block
+            dated today.
           </p>
           <div className="row" style={{ justifyContent: 'center', flexWrap: 'wrap' }}>
             <Link href="/plan" className="btn">Open plan</Link>
@@ -104,7 +107,7 @@ export default async function TodayPage({
   return (
     <AppShell active="/today">
       <div className="topline">
-        <span>Today · {todayLabel()}</span>
+        <span>Today · {todayLabel(today)}</span>
         <span>
           {assignment.mesocycle_name} · W{String(displayWeek).padStart(2, '0')}
         </span>
