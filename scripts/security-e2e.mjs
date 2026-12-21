@@ -116,6 +116,8 @@ try {
   r = await submit(A, '/register', 0, { name: 'Sec A', email: EMAIL_A, password: PASS });
   ok('register accepts strong password', r.status === 303 && r.location.includes('/today'), `${r.status} ${r.location}`);
   ok('session cookie set after register', A.cookies.has('mitora_session'));
+  r = await A.req('/');
+  ok('signed-in visitor still sees landing', r.status === 200 && r.text.includes('The bar does not move') && r.text.includes('Open app'), `status ${r.status}`);
 
   // --- Coach views ---
   r = await A.req('/plan');
