@@ -57,7 +57,7 @@ export default async function LoginPage({
         <div className="auth-form-wrap">
           <p className="auth-kicker">Session access</p>
           <h2 className="auth-title">Sign in</h2>
-          <p className="auth-sub">Continue your current block.</p>
+          <p className="auth-sub">Continue training.</p>
           {reset === '1' && (
             <div className="banner-ok" role="status" style={{ marginBottom: 16 }}>
               Password updated. Sign in with your new password.
@@ -73,8 +73,8 @@ export default async function LoginPage({
             New here? <Link href="/register">Create an account →</Link>
           </p>
           <p className="hint" style={{ marginTop: 14 }}>
-            New accounts open with a clean ledger and a 5-week push / pull /
-            legs block dated today.
+            New accounts open with a clean ledger — log a workout right away,
+            or build a plan when you want one.
           </p>
           <p className="auth-legal">
             By signing in you agree to the <Link href="/terms">Terms</Link> and{' '}

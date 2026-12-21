@@ -126,29 +126,31 @@ export async function getAssignmentsForWorkspace(workspaceId: string): Promise<A
 }
 
 export type SessionRow = {
-  id: string; assignment_id: string; athlete_id: string; mesocycle_id: string;
-  week: number; day_id: string; date: string; status: string; note: string | null;
+  id: string; assignment_id: string | null; athlete_id: string; mesocycle_id: string | null;
+  week: number | null; day_id: string | null; date: string; status: string; note: string | null;
   started_at: string | null; finished_at: string | null;
-  day_name: string; mesocycle_name: string; total_weeks: number;
+  day_name: string; mesocycle_name: string; total_weeks: number | null;
+  exercise_count?: number; set_count?: number; volume?: number;
 };
 
+const sessionSelect = `SELECT s.*,
+  COALESCE(d.name, 'Workout') AS day_name,
+  COALESCE(m.name, 'Quick workout') AS mesocycle_name,
+  m.weeks AS total_weeks,
+  (SELECT COUNT(DISTINCT sl.exercise_id)::int FROM set_logs sl WHERE sl.session_id = s.id AND sl.completed) AS exercise_count,
+  (SELECT COUNT(*)::int FROM set_logs sl WHERE sl.session_id = s.id AND sl.completed) AS set_count,
+  (SELECT COALESCE(SUM(sl.weight_kg * sl.reps), 0)::float8 FROM set_logs sl WHERE sl.session_id = s.id AND sl.completed) AS volume
+  FROM workout_sessions s
+  LEFT JOIN days d ON d.id = s.day_id
+  LEFT JOIN mesocycles m ON m.id = s.mesocycle_id`;
+
 export async function getSession(id: string): Promise<SessionRow | null> {
-  return queryOne<SessionRow>(
-    `SELECT s.*, d.name AS day_name, m.name AS mesocycle_name, m.weeks AS total_weeks
-     FROM workout_sessions s
-     JOIN days d ON d.id = s.day_id
-     JOIN mesocycles m ON m.id = s.mesocycle_id
-     WHERE s.id = $1`,
-    [id],
-  );
+  return queryOne<SessionRow>(`${sessionSelect} WHERE s.id = $1`, [id]);
 }
 
 export async function getSessionsForAssignment(assignmentId: string): Promise<SessionRow[]> {
   return query<SessionRow>(
-    `SELECT s.*, d.name AS day_name, m.name AS mesocycle_name, m.weeks AS total_weeks
-     FROM workout_sessions s
-     JOIN days d ON d.id = s.day_id
-     JOIN mesocycles m ON m.id = s.mesocycle_id
+    `${sessionSelect}
      WHERE s.assignment_id = $1
      ORDER BY s.date DESC, s.week DESC`,
     [assignmentId],
@@ -157,10 +159,7 @@ export async function getSessionsForAssignment(assignmentId: string): Promise<Se
 
 export async function getRecentSessions(userId: string, limit = 20): Promise<SessionRow[]> {
   return query<SessionRow>(
-    `SELECT s.*, d.name AS day_name, m.name AS mesocycle_name, m.weeks AS total_weeks
-     FROM workout_sessions s
-     JOIN days d ON d.id = s.day_id
-     JOIN mesocycles m ON m.id = s.mesocycle_id
+    `${sessionSelect}
      WHERE s.athlete_id = $1
      ORDER BY s.date DESC, s.started_at DESC NULLS LAST
      LIMIT $2`,
@@ -169,15 +168,77 @@ export async function getRecentSessions(userId: string, limit = 20): Promise<Ses
 }
 
 export type SetLogRow = {
-  id: string; session_id: string; prescription_id: string; exercise_id: string;
-  set_index: number; weight_kg: number; reps: number; rir: number;
+  id: string; session_id: string; prescription_id: string | null; session_exercise_id: string | null;
+  exercise_id: string; set_index: number; weight_kg: number; reps: number; rir: number;
   completed: boolean; pain: string; logged_at: string;
 };
 
 export async function getSetLogsForSession(sessionId: string): Promise<SetLogRow[]> {
   return query<SetLogRow>(
-    'SELECT * FROM set_logs WHERE session_id = $1 ORDER BY prescription_id, set_index',
+    `SELECT * FROM set_logs WHERE session_id = $1
+     ORDER BY COALESCE(session_exercise_id, prescription_id), set_index`,
     [sessionId],
+  );
+}
+
+export type SessionExerciseRow = {
+  id: string; session_id: string; exercise_id: string; order_index: number;
+  exercise_name: string; primary_muscles: string[]; secondary_muscles: string[]; equipment: string;
+};
+
+export async function getSessionExercises(sessionId: string): Promise<SessionExerciseRow[]> {
+  return query<SessionExerciseRow>(
+    `SELECT se.id, se.session_id, se.exercise_id, se.order_index,
+            e.name AS exercise_name, e.primary_muscles, e.secondary_muscles, e.equipment
+     FROM session_exercises se
+     JOIN exercises e ON e.id = se.exercise_id
+     WHERE se.session_id = $1
+     ORDER BY se.order_index, se.id`,
+    [sessionId],
+  );
+}
+
+export async function getLastDoneSetsForExercise(
+  athleteId: string,
+  exerciseId: string,
+  excludeSessionId: string,
+): Promise<SetLogRow[]> {
+  return query<SetLogRow>(
+    `SELECT sl.* FROM set_logs sl
+     JOIN workout_sessions s ON s.id = sl.session_id
+     WHERE sl.exercise_id = $1 AND s.athlete_id = $2 AND s.status = 'done'
+       AND s.id <> $3
+       AND s.id = (
+         SELECT s2.id FROM workout_sessions s2
+         JOIN set_logs sl2 ON sl2.session_id = s2.id
+         WHERE sl2.exercise_id = $1 AND s2.athlete_id = $2 AND s2.status = 'done'
+           AND s2.id <> $3
+         ORDER BY s2.date DESC, s2.finished_at DESC NULLS LAST
+         LIMIT 1
+       )
+     ORDER BY sl.set_index`,
+    [exerciseId, athleteId, excludeSessionId],
+  );
+}
+
+export type TrackedExerciseRow = {
+  id: string; name: string; primary_muscles: string[];
+  set_count: number; last_date: string; best_e1rm: number;
+};
+
+export async function getTrackedExercises(athleteId: string): Promise<TrackedExerciseRow[]> {
+  return query<TrackedExerciseRow>(
+    `SELECT e.id, e.name, e.primary_muscles,
+            COUNT(*)::int AS set_count,
+            MAX(s.date) AS last_date,
+            MAX(sl.weight_kg * (1 + sl.reps / 30.0))::float8 AS best_e1rm
+     FROM set_logs sl
+     JOIN workout_sessions s ON s.id = sl.session_id
+     JOIN exercises e ON e.id = sl.exercise_id
+     WHERE s.athlete_id = $1 AND sl.completed AND sl.reps > 0
+     GROUP BY e.id, e.name, e.primary_muscles
+     ORDER BY last_date DESC, set_count DESC, e.name`,
+    [athleteId],
   );
 }
 
@@ -274,10 +335,14 @@ export async function getExerciseBestE1RM(athleteId: string, exerciseId: string)
 export async function getDashboardStats(userId: string) {
   const today = todayDate();
   const weekAgo = new Date(Date.now() - 6 * 86400000).toISOString().slice(0, 10);
-  const stats = await queryOne<{ sessions_this_week: number; total_sets: number; total_volume: number }>(
+  const stats = await queryOne<{
+    sessions_this_week: number; sessions_total: number; total_sets: number; total_volume: number;
+  }>(
     `SELECT
        (SELECT COUNT(*)::int FROM workout_sessions
          WHERE athlete_id = $1 AND date >= $2 AND status = 'done') AS sessions_this_week,
+       (SELECT COUNT(*)::int FROM workout_sessions
+         WHERE athlete_id = $1 AND status = 'done') AS sessions_total,
        (SELECT COUNT(*)::int FROM set_logs sl JOIN workout_sessions s ON s.id = sl.session_id
          WHERE s.athlete_id = $1 AND s.date >= $2 AND sl.completed) AS total_sets,
        (SELECT COALESCE(SUM(sl.weight_kg * sl.reps), 0)::float8 FROM set_logs sl
@@ -286,25 +351,20 @@ export async function getDashboardStats(userId: string) {
     [userId, weekAgo],
   );
   const nextSession = await queryOne<SessionRow>(
-    `SELECT s.*, d.name AS day_name, m.name AS mesocycle_name, m.weeks AS total_weeks
-     FROM workout_sessions s
-     JOIN days d ON d.id = s.day_id
-     JOIN mesocycles m ON m.id = s.mesocycle_id
-     WHERE s.athlete_id = $1 AND s.status IN ('planned','in_progress') AND s.date >= $2
+    `${sessionSelect}
+     WHERE s.athlete_id = $1 AND s.status = 'planned' AND s.date >= $2
      ORDER BY s.date ASC LIMIT 1`,
     [userId, today],
   );
   const inProgress = await queryOne<SessionRow>(
-    `SELECT s.*, d.name AS day_name, m.name AS mesocycle_name, m.weeks AS total_weeks
-     FROM workout_sessions s
-     JOIN days d ON d.id = s.day_id
-     JOIN mesocycles m ON m.id = s.mesocycle_id
+    `${sessionSelect}
      WHERE s.athlete_id = $1 AND s.status = 'in_progress'
-     ORDER BY s.started_at DESC LIMIT 1`,
+     ORDER BY s.started_at DESC NULLS LAST LIMIT 1`,
     [userId],
   );
   return {
     sessionsThisWeek: stats?.sessions_this_week ?? 0,
+    sessionsTotal: stats?.sessions_total ?? 0,
     totalSets: stats?.total_sets ?? 0,
     totalVolume: stats?.total_volume ?? 0,
     nextSession,

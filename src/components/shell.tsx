@@ -10,8 +10,8 @@ import { WHATSAPP_URL } from '@/lib/contact';
 
 const nav = [
   { href: '/today', label: 'Today' },
-  { href: '/plan', label: 'Plan' },
   { href: '/progress', label: 'Progress' },
+  { href: '/plan', label: 'Plan' },
   { href: '/coach', label: 'Coach' },
   { href: '/settings', label: 'Settings' },
 ] as const;
