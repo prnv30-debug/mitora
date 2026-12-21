@@ -2274,20 +2274,32 @@ p {
 
 .landing {
   min-height: 100dvh;
+  overflow-x: clip;
   background: var(--bg);
 }
 .lp-top {
-  position: sticky;
+  position: fixed;
   top: 0;
-  z-index: 20;
+  right: 0;
+  left: 0;
+  z-index: 60;
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 24px;
   padding: 14px 40px;
-  border-bottom: 1px solid var(--line);
-  background: rgba(11, 12, 10, 0.9);
-  backdrop-filter: blur(10px);
+  border-bottom: 1px solid rgba(237, 238, 222, 0.08);
+  background: rgba(11, 12, 10, 0.66);
+  backdrop-filter: blur(18px) saturate(130%);
+  -webkit-backdrop-filter: blur(18px) saturate(130%);
+}
+.landing main > .lp-notice {
+  margin-top: 82px;
+}
+#protocol,
+#receipts,
+#ledger {
+  scroll-margin-top: 78px;
 }
 .lp-brand {
   display: flex;
@@ -2806,6 +2818,23 @@ p {
     padding: 24px 20px 40px;
     flex-direction: column;
     align-items: flex-start;
+  }
+}
+@media (max-width: 360px) {
+  .lp-top {
+    gap: 8px;
+    padding: 10px 14px;
+  }
+  .lp-brand {
+    gap: 8px;
+  }
+  .lp-brand .brand-sub {
+    display: none;
+  }
+  .lp-top-actions .btn {
+    height: 36px;
+    padding: 0 11px;
+    font-size: 9px;
   }
 }
 

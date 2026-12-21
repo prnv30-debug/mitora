@@ -1,5 +1,6 @@
 import Link from 'next/link';
 import { redirect } from 'next/navigation';
+import ScrollStage from '@/components/scroll-stage';
 import { getAuthUser } from '@/lib/auth';
 import { WHATSAPP_URL } from '@/lib/contact';
 
@@ -77,63 +78,7 @@ export default async function Home({
             Your account and training data were deleted. Thanks for training with Mitora.
           </div>
         )}
-        <section className="lp-hero">
-          <div className="lp-hero-copy">
-            <p className="eyebrow">Volume · RIR · Double progression</p>
-            <h1 className="lp-title">
-              The bar does not move on <span className="accent">vibes.</span>
-            </h1>
-            <p className="lp-sub">
-              Mitora writes the block down — weeks, days, sets, rep ranges, RIR
-              targets — then reads your logged sets and decides the next load.
-              No program hopping. No streak guilt. Just the next honest
-              exposure, written in the ledger.
-            </p>
-            <div className="lp-cta">
-              <Link href="/register" className="btn btn-primary btn-lg">Start your ledger</Link>
-              <Link href="/login" className="btn btn-lg">Sign in</Link>
-            </div>
-            <div className="lp-proof">
-              <span><strong>3 weeks</strong> of demo history seeded</span>
-              <span><strong>0</strong> streaks to maintain</span>
-              <span><strong>5-week</strong> PPL block ready to run</span>
-            </div>
-          </div>
-
-          <aside className="lp-panel" aria-label="Sample training ledger">
-            <div className="lp-panel-top">
-              <span>Sample ledger</span>
-              <span>Week 03 / 05</span>
-            </div>
-            <div className="lp-panel-day">Push <span className="accent">A</span></div>
-            <div className="lp-panel-meta">
-              <span>Barbell Bench Press</span>
-              <span>4 × 6–10 · RIR 1</span>
-            </div>
-            <div className="lp-panel-load">65<small>kg</small></div>
-            <div className="lp-panel-next">
-              <span>Next exposure</span>
-              <strong>+2.5 kg</strong>
-              <span>All 4 sets hit 10 reps at RIR ≤ 1. Load moves to 67.5 kg.</span>
-            </div>
-            <svg
-              className="lp-spark"
-              viewBox="0 0 300 70"
-              preserveAspectRatio="none"
-              role="img"
-              aria-label="Estimated one rep max trending up across three weeks"
-            >
-              <path d="M0 58 L100 42 L200 30 L300 12 L300 70 L0 70 Z" fill="rgba(216,255,62,0.06)" />
-              <path d="M0 58 L100 42 L200 30 L300 12" fill="none" stroke="var(--volt)" strokeWidth="1.6" vectorEffect="non-scaling-stroke" />
-              <circle cx="300" cy="12" r="2.8" fill="var(--volt)" />
-            </svg>
-            <div className="lp-panel-foot">
-              <span>3-week e1RM</span>
-              <strong>+6.7 kg</strong>
-              <span>80 → 86.7</span>
-            </div>
-          </aside>
-        </section>
+        <ScrollStage />
 
         <section className="lp-strip" aria-label="Platform numbers">
           <div><strong>12,480</strong><span>Sessions filed</span></div>
