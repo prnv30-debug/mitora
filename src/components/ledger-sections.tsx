@@ -360,9 +360,9 @@ export default function LedgerSections() {
               <span>Then do the work.</span>
             </h2>
             <p className={styles.finalBody} data-reveal="up">
-              New accounts open with a five-week push / pull / legs block and
-              three weeks of completed history, so the ledger has a story before
-              you do.
+              New accounts open with a clean ledger and a five-week push / pull
+              / legs block dated today — no sample history, just your first
+              session.
             </p>
             <div className={styles.finalCtas} data-reveal="up">
               <Link href="/register" className="btn btn-primary btn-lg">Start free</Link>

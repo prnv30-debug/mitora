@@ -8,7 +8,7 @@ import { RegisterForm } from './register-form';
 export const metadata: Metadata = {
   title: 'Create account',
   description:
-    'Start a Mitora training ledger with a seeded five-week push / pull / legs block and three weeks of history.',
+    'Start a Mitora training ledger with a clean five-week push / pull / legs block dated today.',
   alternates: { canonical: '/register' },
 };
 
@@ -50,7 +50,7 @@ export default async function RegisterPage() {
         <div className="auth-form-wrap">
           <p className="auth-kicker">New athlete file</p>
           <h2 className="auth-title">Create account</h2>
-          <p className="auth-sub">Start with a 5-week block and three weeks of history.</p>
+          <p className="auth-sub">Start with a clean ledger and a 5-week block dated today.</p>
           <RegisterForm />
           <p className="auth-alt">
             Already training? <Link href="/login">Sign in →</Link>
