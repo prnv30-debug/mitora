@@ -6,6 +6,7 @@ import {
   getAthleteAdherence,
   getAssignmentsForWorkspace,
   getDays,
+  getMesocycles,
   getSessionsForAssignment,
   getSharedCoachWorkspace,
   getWorkspaceMembers,
@@ -15,6 +16,7 @@ import {
 import { getWeekNumber } from '@/lib/program';
 import { fmtDate, initials } from '@/lib/format';
 import { todayDate } from '@/lib/db';
+import { AthleteAssignForm } from './assign-form';
 
 const statusLabel: Record<string, string> = {
   planned: 'Planned',
@@ -44,9 +46,10 @@ export default async function CoachAthletePage({
   const ws = await getSharedCoachWorkspace(user.id, athleteId, workspaceId);
   if (!ws) notFound();
 
-  const [workspaces, members, athleteAssignments, adherence7, adherence28, adherenceAll, recentSessions] =
+  const [workspaces, blocks, members, athleteAssignments, adherence7, adherence28, adherenceAll, recentSessions] =
     await Promise.all([
       getWorkspacesForUser(user.id),
+      getMesocycles(ws.id),
       getWorkspaceMembers(ws.id),
       getAssignmentsForWorkspace(ws.id).then((rows) => rows.filter((a) => a.athlete_id === athleteId)),
       getAthleteAdherence(athleteId, 7),
@@ -184,6 +187,35 @@ export default async function CoachAthletePage({
         ) : (
           <div className="empty" style={{ marginTop: 16 }}>
             <p className="empty-sub">No active block in this workspace. Assign one from a block in Plan.</p>
+          </div>
+        )}
+      </section>
+
+      <section className="sec" aria-labelledby="assign-block-title">
+        <div className="sec-head">
+          <h2 id="assign-block-title" className="sec-title">Assign a block</h2>
+          <span className="sec-meta">One active block</span>
+        </div>
+        {blocks.length === 0 ? (
+          <div className="empty" style={{ marginTop: 16 }}>
+            <p className="empty-sub">
+              No blocks in this workspace yet.{' '}
+              <Link href={`/plan/new?workspace=${encodeURIComponent(ws.id)}`} className="link">Build a block →</Link>
+            </p>
+          </div>
+        ) : (
+          <div className="panel" style={{ marginTop: 16 }}>
+            <div className="panel-head">
+              <h2 className="panel-title">Assign to {member.name}</h2>
+              <span className="panel-sub">Retires current</span>
+            </div>
+            <div className="panel-body">
+              <AthleteAssignForm
+                athleteId={athleteId}
+                blocks={blocks.map((b) => ({ id: b.id, name: b.name }))}
+                currentBlockId={activeAssignment?.mesocycle_id}
+              />
+            </div>
           </div>
         )}
       </section>
