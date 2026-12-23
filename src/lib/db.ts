@@ -10,6 +10,19 @@ if (!connectionString) {
   throw new Error('DATABASE_URL is not set. Point it at your Postgres instance.');
 }
 
+const normalizedConnectionString = (() => {
+  try {
+    const url = new URL(connectionString);
+    const mode = url.searchParams.get('sslmode');
+    if (mode === 'require' || mode === 'verify-ca' || mode === 'prefer') {
+      url.searchParams.set('sslmode', 'verify-full');
+    }
+    return url.toString();
+  } catch {
+    return connectionString;
+  }
+})();
+
 declare global {
   var __mitoraPool: Pool | undefined;
   var __mitoraSchemaReady: Promise<void> | undefined;
@@ -18,7 +31,7 @@ declare global {
 export const pool =
   globalThis.__mitoraPool ??
   new Pool({
-    connectionString,
+    connectionString: normalizedConnectionString,
     max: Number(process.env.PGPOOL_MAX ?? 10),
     idleTimeoutMillis: 30_000,
     connectionTimeoutMillis: 10_000,
