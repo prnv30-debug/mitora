@@ -1,14 +1,21 @@
 'use client';
 
 import { useActionState, useMemo, useState } from 'react';
-import { createMesocycleAction, type ActionState } from '@/lib/actions';
+import {
+  createMesocycleAction,
+  updateMesocycleAction,
+  type ActionState,
+} from '@/lib/actions';
 import { muscleLabel } from '@/lib/format';
 
 type Ex = { id: string; name: string; primary: string[] };
-type Rx = { exerciseId: string; sets: number; repMin: number; repMax: number; loadKg: number; stepKg: number; restSec: number };
-type Day = { name: string; rxs: Rx[] };
+export type BuilderRx = { exerciseId: string; sets: number; repMin: number; repMax: number; loadKg: number; stepKg: number; restSec: number };
+export type BuilderDay = { name: string; rxs: BuilderRx[] };
+type Day = BuilderDay;
 
-const DEFAULT_RX = (exerciseId: string): Rx => ({
+export type BuilderInitial = { name: string; weeks: number; days: BuilderDay[] };
+
+const DEFAULT_RX = (exerciseId: string): BuilderRx => ({
   exerciseId, sets: 3, repMin: 6, repMax: 10, loadKg: 40, stepKg: 2.5, restSec: 150,
 });
 
@@ -30,19 +37,36 @@ function rirPreview(weeks: number): number[] {
   });
 }
 
-export function BuilderForm({ workspaceId, exercises }: { workspaceId: string; exercises: Ex[] }) {
-  const [state, formAction, pending] = useActionState<ActionState, FormData>(createMesocycleAction, {});
-  const [name, setName] = useState('Hypertrophy Block');
-  const [weeks, setWeeks] = useState(5);
+export function BuilderForm({
+  workspaceId,
+  exercises,
+  mode = 'create',
+  mesocycleId,
+  initial,
+}: {
+  workspaceId: string;
+  exercises: Ex[];
+  mode?: 'create' | 'edit';
+  mesocycleId?: string;
+  initial?: BuilderInitial;
+}) {
+  const [state, formAction, pending] = useActionState<ActionState, FormData>(
+    mode === 'edit' ? updateMesocycleAction : createMesocycleAction,
+    {},
+  );
+  const [name, setName] = useState(initial?.name ?? 'Hypertrophy Block');
+  const [weeks, setWeeks] = useState(initial?.weeks ?? 5);
   const first = exercises[0]?.id ?? '';
   const bench = exercises.find((e) => e.name === 'Barbell Bench Press')?.id ?? first;
   const row = exercises.find((e) => e.name === 'Barbell Row')?.id ?? first;
   const squat = exercises.find((e) => e.name === 'Barbell Back Squat')?.id ?? first;
-  const [days, setDays] = useState<Day[]>([
-    { name: 'Push', rxs: [DEFAULT_RX(bench)] },
-    { name: 'Pull', rxs: [DEFAULT_RX(row)] },
-    { name: 'Legs', rxs: [DEFAULT_RX(squat)] },
-  ]);
+  const [days, setDays] = useState<Day[]>(() => (initial?.days.length
+    ? initial.days
+    : [
+      { name: 'Push', rxs: [DEFAULT_RX(bench)] },
+      { name: 'Pull', rxs: [DEFAULT_RX(row)] },
+      { name: 'Legs', rxs: [DEFAULT_RX(squat)] },
+    ]));
 
   const byId = useMemo(() => new Map(exercises.map((e) => [e.id, e])), [exercises]);
 
@@ -61,7 +85,7 @@ export function BuilderForm({ workspaceId, exercises }: { workspaceId: string; e
   function removeRx(dayI: number, rxI: number) {
     setDays((d) => d.map((day, idx) => (idx === dayI ? { ...day, rxs: day.rxs.filter((_, j) => j !== rxI) } : day)));
   }
-  function updateRx(dayI: number, rxI: number, patch: Partial<Rx>) {
+  function updateRx(dayI: number, rxI: number, patch: Partial<BuilderRx>) {
     setDays((d) => d.map((day, idx) => (idx === dayI
       ? { ...day, rxs: day.rxs.map((r, j) => (j === rxI ? { ...r, ...patch } : r)) }
       : day)));
@@ -88,6 +112,7 @@ export function BuilderForm({ workspaceId, exercises }: { workspaceId: string; e
     <form action={formAction}>
       {state.error && <div className="banner-error" role="alert" style={{ marginBottom: 18 }}>{state.error}</div>}
       <input type="hidden" name="workspaceId" value={workspaceId} />
+      {mode === 'edit' && <input type="hidden" name="mesocycleId" value={mesocycleId ?? ''} />}
       {days.map((day, i) => <input key={`dn-${i}`} type="hidden" name="dayName" value={day.name} />)}
       {days.map((day, i) => <input key={`dp-${i}`} type="hidden" name="dayPayload" value={JSON.stringify(day.rxs)} />)}
 
@@ -291,7 +316,9 @@ export function BuilderForm({ workspaceId, exercises }: { workspaceId: string; e
               </div>
 
               <button type="submit" className="btn btn-primary btn-block" disabled={pending}>
-                {pending ? 'Writing block…' : 'Create mesocycle'}
+                {mode === 'edit'
+                  ? pending ? 'Saving block…' : 'Save changes'
+                  : pending ? 'Writing block…' : 'Create mesocycle'}
               </button>
             </div>
           </div>

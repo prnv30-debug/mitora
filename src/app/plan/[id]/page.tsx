@@ -66,10 +66,13 @@ export default async function MesocyclePage({ params }: { params: Promise<{ id: 
             <span className="dim" style={{ fontSize: 11 }}> + DL</span>
           </span>
           {ws.role === 'coach' && (
-            <form action={duplicateMesocycleAction}>
-              <input type="hidden" name="blockId" value={id} />
-              <button type="submit" className="btn btn-sm">Duplicate block</button>
-            </form>
+            <div className="row" style={{ gap: 8 }}>
+              <Link href={`/plan/${id}/edit`} className="btn btn-sm">Edit block</Link>
+              <form action={duplicateMesocycleAction}>
+                <input type="hidden" name="blockId" value={id} />
+                <button type="submit" className="btn btn-sm">Duplicate block</button>
+              </form>
+            </div>
           )}
         </div>
       </div>

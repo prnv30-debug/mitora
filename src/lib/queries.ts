@@ -81,6 +81,20 @@ export async function getMesocycle(id: string): Promise<MesoRow | null> {
   );
 }
 
+export type MesocycleUsage = { assignments: number; sessions: number };
+
+export async function getMesocycleUsage(mesocycleId: string): Promise<MesocycleUsage> {
+  const row = await queryOne<{ assignments: number; sessions: number }>(
+    `SELECT
+       (SELECT COUNT(*)::int FROM assignments WHERE mesocycle_id = $1) AS assignments,
+       (SELECT COUNT(*)::int FROM workout_sessions
+        WHERE mesocycle_id = $1
+           OR day_id IN (SELECT id FROM days WHERE mesocycle_id = $1)) AS sessions`,
+    [mesocycleId],
+  );
+  return { assignments: row?.assignments ?? 0, sessions: row?.sessions ?? 0 };
+}
+
 export type DayRow = { id: string; mesocycle_id: string; name: string; order_index: number };
 
 export async function getDays(mesocycleId: string): Promise<DayRow[]> {
