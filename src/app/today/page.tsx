@@ -127,6 +127,9 @@ export default async function TodayPage({
           ? 3
           : (firstRir?.[Math.min(displayWeek - 1, Math.max(firstRir.length - 1, 0))] ?? 2);
         const startDate = plan.session?.status === 'planned' ? plan.session.date : today;
+        const blockDone = plan.weekComplete && displayWeek >= plan.totalWeeks;
+        const nextWeekStart = new Date(`${String(plan.assignment.start_date).slice(0, 10)}T00:00:00Z`);
+        nextWeekStart.setUTCDate(nextWeekStart.getUTCDate() + displayWeek * 7);
         return (
           <section className="sec" aria-labelledby="plan-title">
             <div className="sec-head">
@@ -146,7 +149,15 @@ export default async function TodayPage({
                 </p>
               </div>
               <div>
-                {live ? (
+                {plan.isUpcoming ? (
+                  <span className="hint">Plan starts {fmtDate(plan.assignment.start_date)}.</span>
+                ) : plan.weekComplete ? (
+                  <span className="hint">
+                    {blockDone
+                      ? `All ${plan.totalWeeks} ${plan.totalWeeks === 1 ? 'week is' : 'weeks are'} in the books.`
+                      : `Week ${displayWeek} complete. Week ${displayWeek + 1} starts ${fmtDate(nextWeekStart.toISOString().slice(0, 10))}.`}
+                  </span>
+                ) : live ? (
                   <span className="hint">Finish your live workout to start a planned session.</span>
                 ) : plan.session?.status === 'done' ? (
                   <Link href={`/workout/${plan.session.id}`} className="btn">Review session</Link>
