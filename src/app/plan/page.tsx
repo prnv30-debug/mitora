@@ -5,12 +5,19 @@ import { getWorkspacesForUser, getMesocycles, getAssignmentsForWorkspace } from 
 import { getDaySlots } from '@/lib/program';
 import { ensureBuiltinExercises } from '@/lib/seed';
 import { fmtDate } from '@/lib/format';
+import { WorkspaceSwitcher } from '@/components/workspace-switcher';
 
-export default async function PlanPage() {
+export default async function PlanPage({
+  searchParams,
+}: {
+  searchParams: Promise<{ workspace?: string | string[] }>;
+}) {
   const user = await requireUser();
   await ensureBuiltinExercises();
+  const { workspace: requestedWorkspace } = await searchParams;
+  const workspaceId = Array.isArray(requestedWorkspace) ? requestedWorkspace[0] : requestedWorkspace;
   const workspaces = await getWorkspacesForUser(user.id);
-  const ws = workspaces[0];
+  const ws = workspaces.find((w) => w.id === workspaceId) ?? workspaces[0];
   if (!ws) {
     return (
       <AppShell active="/plan">
@@ -41,6 +48,8 @@ export default async function PlanPage() {
         <span>{mesocycles.length} blocks · {active.length} running</span>
       </div>
 
+      <WorkspaceSwitcher workspaces={workspaces} currentId={ws.id} basePath="/plan" />
+
       <div className="page-head">
         <div>
           <p className="eyebrow">Block library</p>
@@ -50,7 +59,7 @@ export default async function PlanPage() {
             of the workspace — one active block per athlete, always.
           </p>
         </div>
-        <Link href="/plan/new" className="btn btn-primary btn-lg">New mesocycle</Link>
+        <Link href={`/plan/new?workspace=${encodeURIComponent(ws.id)}`} className="btn btn-primary btn-lg">New mesocycle</Link>
       </div>
 
       <div className="readout">
@@ -88,7 +97,7 @@ export default async function PlanPage() {
               Choose weeks, training days, exercises, sets, rep ranges and loads.
               RIR targets scale automatically and the deload is written in.
             </p>
-            <Link href="/plan/new" className="btn btn-primary">New mesocycle</Link>
+            <Link href={`/plan/new?workspace=${encodeURIComponent(ws.id)}`} className="btn btn-primary">New mesocycle</Link>
           </div>
         ) : (
           <div className="panel" style={{ marginTop: 16 }}>
