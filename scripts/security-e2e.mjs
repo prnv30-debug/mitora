@@ -1,4 +1,5 @@
 import fs from 'node:fs';
+import { createHash } from 'node:crypto';
 import { createRequire } from 'node:module';
 
 const BASE = (process.env.BASE || 'http://localhost:3000').replace(/\/$/, '');
@@ -142,6 +143,10 @@ try {
   r = await submit(A, '/register', 0, { name: 'Sec A', email: EMAIL_A, password: PASS });
   ok('register accepts strong password', r.status === 303 && r.location.includes('/today'), `${r.status} ${r.location}`);
   ok('session cookie set after register', A.cookies.has('mitora_session'));
+  const tokenA = A.cookies.get('mitora_session') ?? '';
+  const tokenHashA = createHash('sha256').update(tokenA).digest('hex');
+  const authA = (await db.query('SELECT id, token_hash FROM sessions_auth WHERE user_id = (SELECT id FROM users WHERE email = $1) ORDER BY created_at DESC LIMIT 1', [EMAIL_A])).rows[0];
+  ok('session stores only a SHA-256 token hash', !!authA?.token_hash && authA.token_hash === tokenHashA && authA.id !== tokenA && authA.token_hash !== tokenA, JSON.stringify({ id: authA?.id, hash: authA?.token_hash?.slice(0, 8) }));
   r = await A.req('/');
   ok('signed-in visitor still sees landing', r.status === 200 && r.text.includes('The bar does not move') && r.text.includes('Open app'), `status ${r.status}`);
 
@@ -222,8 +227,10 @@ try {
   ok('progress includes freeform workout history', r.status === 200 && plainText(r.text).includes('1 workout on file') && plainText(r.text).includes('Barbell Bench Press') && plainText(r.text).includes('Quick workout'), `status ${r.status}`);
   r = await A.req(`/progress?exercise=${bench.id}`);
   ok('progress charts any logged exercise', r.status === 200 && r.text.includes(`aria-label="${bench.name} estimated one rep max trend"`) && r.text.includes('<svg class="chart-wrap"'), `status ${r.status}`);
+  await db.query('UPDATE workout_sessions SET note = $1 WHERE id = $2', ['  =SUM(1,1)', freeSessionId]);
   r = await A.req('/api/export');
   ok('export includes freeform workout rows', r.status === 200 && r.text.includes(',Workout,Barbell Bench Press,1,55,8,2,true,'), r.text.split('\r\n').slice(0, 3).join(' | ').slice(0, 260));
+  ok('export neutralises formulas hidden behind leading whitespace', r.text.includes(`"'  =SUM(1,1)"`) && !r.text.includes('\r\n  =SUM(1,1)'), r.text.split('\r\n').find((l) => l.includes('SUM(1,1)'))?.slice(0, 140));
 
   // --- Resume, empty finish guard, discard ---
   r = await submit(A, '/today', 'Start workout', {});
@@ -250,6 +257,20 @@ try {
   const emptyGone = (await db.query('SELECT count(*)::int AS n FROM workout_sessions WHERE id = $1', [emptySessionId])).rows[0].n;
   ok('discard deletes empty freeform workout', emptyGone === 0, `${r.status} ${r.location} count=${emptyGone}`);
 
+  // --- Concurrent starts keep one live session per athlete ---
+  const [startRace1, startRace2] = await Promise.all([
+    submit(A, '/today', 'Start workout', {}),
+    submit(A, '/today', 'Start workout', {}),
+  ]);
+  const liveRows = (await db.query("SELECT id, started_at FROM workout_sessions WHERE athlete_id = $1 AND status = 'in_progress'", [idA])).rows;
+  ok('concurrent start workout leaves exactly one live session', liveRows.length === 1 && startRace1.status === 303 && startRace2.status === 303, `${JSON.stringify(liveRows)} ${startRace1.status}/${startRace2.status}`);
+  const raceSessionId = liveRows[0]?.id;
+  if (raceSessionId) {
+    r = await submit(A, `/workout/${raceSessionId}`, 'Discard workout', {});
+    const liveAfterDiscard = (await db.query("SELECT count(*)::int AS n FROM workout_sessions WHERE athlete_id = $1 AND status = 'in_progress'", [idA])).rows[0].n;
+    ok('race session can still be discarded', liveAfterDiscard === 0, `${r.status} ${r.location} live=${liveAfterDiscard}`);
+  }
+
   // --- Coach builds a plan block through the builder ---
   const builtA = await buildBlock(A, wsA, 'Sec Plan', bench.id);
   const blockId = builtA.id;
@@ -258,8 +279,17 @@ try {
   ok('coach plan page shows AssignForm', r.status === 200 && r.text.includes('Assign mesocycle') && r.text.includes('name="mesocycleId"'), `status ${r.status}`);
   r = await submit(A, `/plan/${blockId}`, 'name="mesocycleId"', { athleteId: idA, startDate: TODAY });
   ok('coach can self-assign a plan as optional', r.text.includes('"ok":true') || r.text.includes('Assigned.'), `${r.status} ${r.text.slice(0, 160)}`);
+  const asgnA = (await db.query(`SELECT a.id FROM assignments a JOIN mesocycles m ON m.id = a.mesocycle_id WHERE m.workspace_id = $1 AND a.athlete_id = $2 AND a.active ORDER BY a.created_at DESC LIMIT 1`, [wsA, idA])).rows[0];
   r = await A.req('/today');
   ok('today keeps freeform start while surfacing optional plan', r.status === 200 && plainText(r.text).includes('Optional plan') && plainText(r.text).includes('Start planned session') && plainText(r.text).includes('Start workout'), `status ${r.status}`);
+
+  const tomorrow = new Date(`${TODAY}T00:00:00Z`);
+  tomorrow.setUTCDate(tomorrow.getUTCDate() + 1);
+  const TOMORROW = tomorrow.toISOString().slice(0, 10);
+  await db.query('UPDATE assignments SET start_date = $1 WHERE id = $2', [TOMORROW, asgnA.id]);
+  r = await A.req('/today');
+  ok('upcoming assignment shows starts date and no start button', r.status === 200 && plainText(r.text).includes('Plan starts') && !formsOf(r.text).some((f) => f.includes(`name="assignmentId" value="${asgnA.id}"`)), plainText(r.text).slice(0, 300));
+  await db.query('UPDATE assignments SET start_date = $1 WHERE id = $2', [TODAY, asgnA.id]);
 
   r = await A.req('/coach');
   const inviteCode = /<div class="invite-code">([^<]+)<\/div>/.exec(r.text)?.[1] ?? '';
@@ -284,6 +314,18 @@ try {
   B = new Client('10.99.0.4');
   r = await submit(B, '/register', 0, { name: 'Sec B', email: EMAIL_B, password: PASS });
   ok('second user registered', r.status === 303, `${r.status}`);
+  const legacyToken = `legacy-${RUN}`;
+  const legacyHash = createHash('sha256').update(legacyToken).digest('hex');
+  await db.query(
+    `INSERT INTO sessions_auth (id, user_id, expires_at, token_hash)
+     SELECT $1, id, now() + interval '1 day', NULL FROM users WHERE email = $2`,
+    [legacyToken, EMAIL_B],
+  );
+  B.cookies.set('mitora_session', legacyToken);
+  r = await B.req('/settings');
+  const upgraded = (await db.query('SELECT id, token_hash FROM sessions_auth WHERE token_hash = $1', [legacyHash])).rows[0];
+  const legacyLeft = (await db.query('SELECT count(*)::int AS n FROM sessions_auth WHERE id = $1', [legacyToken])).rows[0].n;
+  ok('legacy raw session cookie is upgraded to a hashed token', r.status === 200 && r.text.includes(EMAIL_B) && !!upgraded && upgraded.id !== legacyToken && upgraded.token_hash === legacyHash && legacyLeft === 0, `${r.status} ${JSON.stringify(upgraded)} legacyLeft=${legacyLeft}`);
   r = await submit(new Client('10.99.0.3'), '/login', 0, { email: EMAIL_B, password: PASS });
   ok('legitimate login for another account works while A is pair-limited', r.status === 303 && r.location.includes('/today'), `${r.status} ${r.location}`);
   r = await B.req(`/plan/${blockId}`);
@@ -314,6 +356,9 @@ try {
   ok('athlete joins workspace with invite code', r.status === 303 && r.location.includes('/today'), `${r.status} ${r.location}`);
   const mem = await db.query('SELECT role FROM memberships WHERE workspace_id = $1 AND user_id = $2', [wsA, idC]);
   ok('joined member has athlete role', mem.rows[0]?.role === 'athlete', JSON.stringify(mem.rows));
+  r = await submit(C, '/coach', 'name="inviteCode"', { inviteCode });
+  const memCount = (await db.query('SELECT count(*)::int AS n FROM memberships WHERE workspace_id = $1 AND user_id = $2', [wsA, idC])).rows[0].n;
+  ok('reusing an invite code keeps one membership', r.status === 303 && memCount === 1, `${r.status} count=${memCount}`);
 
   // --- Athlete can view block but cannot assign or build ---
   r = await C.req(`/plan/${blockId}`);
@@ -385,8 +430,16 @@ try {
   ok('log-set rejects cross-site fetch metadata', r.status === 403, `${r.status}`);
   r = await C.req('/api/log-set', { method: 'POST', headers: { 'content-type': 'text/plain', Origin: BASE }, body: JSON.stringify(goodBody) });
   ok('log-set requires JSON content type', r.status === 415, `${r.status}`);
+  r = await C.req('/api/log-set', { method: 'POST', headers: { ...jsonHeaders, Origin: BASE.replace('http:', 'https:') }, body: JSON.stringify(goodBody) });
+  ok('log-set rejects mismatched origin protocol', r.status === 403, `${r.status} ${r.text.slice(0, 100)}`);
   r = await C.req('/api/log-set', { method: 'POST', headers: jsonHeaders, body: JSON.stringify({ ...goodBody, setIndex: rx.sets }) });
   ok('log-set rejects setIndex >= prescribed sets', r.status === 400 && r.text.includes('out of range'), `${r.status} ${r.text}`);
+  r = await C.req('/api/log-set', { method: 'POST', headers: jsonHeaders, body: JSON.stringify({ ...goodBody, rir: 6 }) });
+  ok('log-set rejects RIR above 5', r.status === 400 && r.text.includes('invalid set values'), `${r.status} ${r.text}`);
+  r = await C.req('/api/log-set', { method: 'POST', headers: jsonHeaders, body: JSON.stringify({ ...goodBody, rir: 1.5 }) });
+  ok('log-set rejects fractional RIR', r.status === 400 && r.text.includes('invalid set values'), `${r.status} ${r.text}`);
+  r = await C.req('/api/log-set', { method: 'POST', headers: jsonHeaders, body: JSON.stringify({ ...goodBody, pad: 'x'.repeat(5000) }) });
+  ok('log-set rejects oversized JSON bodies', r.status === 413 && r.text.includes('body too large'), `${r.status} ${r.text.slice(0, 100)}`);
   r = await C.req('/api/log-set', { method: 'POST', headers: jsonHeaders, body: JSON.stringify({ ...goodBody, exerciseId: 'ex_wrong' }) });
   ok('log-set rejects mismatched exercise/prescription', r.status === 400 && r.text.includes('prescription mismatch'), `${r.status} ${r.text}`);
   r = await C.req('/api/log-set', { method: 'POST', headers: jsonHeaders, body: JSON.stringify(goodBody) });
@@ -426,6 +479,35 @@ try {
   r = await submitFinish('second-note');
   const doneRow2 = (await db.query('SELECT status, note FROM workout_sessions WHERE id = $1', [sessionId])).rows[0];
   ok('double finish is a no-op', doneRow2.note.startsWith('first-note-'), `note=${doneRow2.note?.slice(0, 30)}`);
+
+  // --- Progression overrides are isolated per assignment ---
+  const loadC = (await db.query('SELECT load_kg FROM prescription_loads WHERE assignment_id = $1 AND prescription_id = $2', [asgn.id, rx.id])).rows[0];
+  const baseBeforeA = (await db.query('SELECT load_kg FROM prescriptions WHERE id = $1', [rx.id])).rows[0];
+  ok('finish stores a progression override for the athlete assignment', Number(loadC?.load_kg) === 42.5 && Number(baseBeforeA?.load_kg) === 40, `${JSON.stringify(loadC)} base=${JSON.stringify(baseBeforeA)}`);
+  r = await C.req(`/workout/${sessionId}`);
+  ok('planned workout renders the assignment-specific load', r.status === 200 && plainText(r.text).includes('Load 42.5 kg'), plainText(r.text).slice(0, 500));
+  r = await C.req('/today');
+  ok('today marks a completed week and hides another planned start', r.status === 200 && plainText(r.text).includes('Week 1 complete') && !formsOf(r.text).some((f) => f.includes(`name="assignmentId" value="${asgn.id}"`)), plainText(r.text).slice(0, 300));
+
+  const countASessions = async () => (await db.query('SELECT count(*)::int AS n FROM workout_sessions WHERE assignment_id = $1', [asgnA.id])).rows[0].n;
+  r = await submit(A, '/today', 'Start planned session', { week: '2' });
+  ok('forged session week inside the block is rejected', (await countASessions()) === 0, `${r.status} ${r.location}`);
+  r = await submit(A, '/today', 'Start planned session', { date: TOMORROW });
+  ok('forged future session date is rejected', (await countASessions()) === 0, `${r.status} ${r.location}`);
+  r = await submit(A, '/today', 'Start planned session', { week: '4' });
+  ok('forged session week beyond the block is rejected', (await countASessions()) === 0, `${r.status} ${r.location}`);
+
+  r = await submit(A, '/today', 'Start planned session', {});
+  const sessionA = /\/workout\/([^/?#"]+)/.exec(r.location)?.[1] ?? '';
+  ok('valid planned session starts for the other athlete', r.status === 303 && !!sessionA && (await countASessions()) === 1, `${r.status} ${r.location}`);
+  r = await A.req(`/workout/${sessionA}`);
+  ok('other athlete still sees the shared base load, not the first athlete override', r.status === 200 && plainText(r.text).includes('Load 40 kg') && !plainText(r.text).includes('Load 42.5 kg'), plainText(r.text).slice(0, 500));
+  r = await A.req('/api/log-set', { method: 'POST', headers: jsonHeaders, body: JSON.stringify({ sessionId: sessionA, prescriptionId: rx.id, exerciseId: rx.exercise_id, setIndex: 0, weightKg: 40, reps: 10, rir: 1 }) });
+  ok('other athlete logs against the base load', r.status === 200, `${r.status} ${r.text.slice(0, 100)}`);
+  r = await submit(A, `/workout/${sessionA}`, 'Finish session', { note: '' });
+  const overrides = (await db.query('SELECT assignment_id, load_kg FROM prescription_loads WHERE prescription_id = $1 ORDER BY assignment_id', [rx.id])).rows;
+  const baseAfterA = (await db.query('SELECT load_kg FROM prescriptions WHERE id = $1', [rx.id])).rows[0];
+  ok('each assignment keeps its own progression load', r.status === 303 && overrides.length === 2 && overrides.every((x) => Number(x.load_kg) === 42.5) && Number(baseAfterA?.load_kg) === 40, `${r.status} ${JSON.stringify(overrides)} base=${JSON.stringify(baseAfterA)}`);
 
   // --- Export: CSV injection neutralised, rate limited ---
   const cSession = (await db.query(`SELECT ws.id AS sid FROM workout_sessions ws JOIN assignments a ON a.id = ws.assignment_id JOIN mesocycles m ON m.id = a.mesocycle_id WHERE m.workspace_id = $1 AND ws.athlete_id = $2 AND ws.status = 'done' LIMIT 1`, [wsA, idC])).rows[0];

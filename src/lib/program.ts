@@ -32,6 +32,8 @@ export type TodayPlan = {
   prescriptions: RxRow[];
   isDeload: boolean;
   isComplete: boolean;
+  isUpcoming: boolean;
+  weekComplete: boolean;
 };
 
 export async function getTodayPlan(userId: string): Promise<TodayPlan | null> {
@@ -49,6 +51,7 @@ export async function getTodayPlan(userId: string): Promise<TodayPlan | null> {
   const today = todayDate();
   const week = getWeekNumber(assignment.start_date, today, assignment.weeks);
   const isComplete = week > assignment.weeks;
+  const isUpcoming = today < assignment.start_date;
   const clampedWeek = Math.min(week, assignment.weeks);
   const days = await getDaySlots(assignment.mesocycle_id);
   if (days.length === 0) return null;
@@ -69,7 +72,7 @@ export async function getTodayPlan(userId: string): Promise<TodayPlan | null> {
   );
   if (inProgress) {
     const day = days.find((d) => d.dayId === inProgress.day_id) ?? days[0]!;
-    const prescriptions = await getPrescriptionsForDay(day.dayId);
+    const prescriptions = await getPrescriptionsForDay(day.dayId, assignment.id);
     const liveWeek = inProgress.week ?? clampedWeek;
     return {
       assignment,
@@ -80,21 +83,27 @@ export async function getTodayPlan(userId: string): Promise<TodayPlan | null> {
       prescriptions,
       isDeload: liveWeek >= assignment.weeks,
       isComplete: false,
+      isUpcoming: false,
+      weekComplete: false,
     };
   }
 
+  const weekComplete = !isUpcoming && !isComplete && days.every((d) => doneSet.has(d.dayId));
   const nextDay = days.find((d) => !doneSet.has(d.dayId)) ?? days[0]!;
   const isDeload = clampedWeek >= assignment.weeks;
 
-  const planned = await queryOne<SessionRow>(
-    `SELECT s.*, d.name AS day_name, m.name AS mesocycle_name, m.weeks AS total_weeks
-     FROM workout_sessions s JOIN days d ON d.id = s.day_id JOIN mesocycles m ON m.id = s.mesocycle_id
-     WHERE s.assignment_id = $1 AND s.day_id = $2 AND s.week = $3 AND s.status = 'planned'
-     ORDER BY s.date DESC LIMIT 1`,
-    [assignment.id, nextDay.dayId, clampedWeek],
-  );
+  const planned = weekComplete || isUpcoming
+    ? null
+    : await queryOne<SessionRow>(
+        `SELECT s.*, d.name AS day_name, m.name AS mesocycle_name, m.weeks AS total_weeks
+         FROM workout_sessions s JOIN days d ON d.id = s.day_id JOIN mesocycles m ON m.id = s.mesocycle_id
+         WHERE s.assignment_id = $1 AND s.day_id = $2 AND s.week = $3
+           AND s.status = 'planned' AND s.date <= $4
+         ORDER BY s.date DESC LIMIT 1`,
+        [assignment.id, nextDay.dayId, clampedWeek, today],
+      );
 
-  const prescriptions = await getPrescriptionsForDay(nextDay.dayId);
+  const prescriptions = await getPrescriptionsForDay(nextDay.dayId, assignment.id);
   return {
     assignment,
     week: clampedWeek,
@@ -104,6 +113,8 @@ export async function getTodayPlan(userId: string): Promise<TodayPlan | null> {
     prescriptions,
     isDeload,
     isComplete,
+    isUpcoming,
+    weekComplete,
   };
 }
 

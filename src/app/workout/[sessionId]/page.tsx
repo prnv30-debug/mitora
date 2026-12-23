@@ -63,6 +63,8 @@ export default async function WorkoutPage({ params }: { params: Promise<{ sessio
       .filter((l) => l.completed)
       .reduce((sum, l) => sum + l.weight_kg * l.reps, 0);
     const isDone = session.status === 'done';
+    const isSkipped = session.status === 'skipped';
+    const readOnly = session.status !== 'in_progress';
 
     return (
       <AppShell active="/today">
@@ -72,14 +74,14 @@ export default async function WorkoutPage({ params }: { params: Promise<{ sessio
         <div className="topline">
           <Link href="/today">← Today</Link>
           <span>Workout · {fmtDate(session.date)}</span>
-          <span>{isDone ? 'Filed' : 'Live workout'}</span>
+          <span>{isDone ? 'Filed' : isSkipped ? 'Skipped' : 'Live workout'}</span>
         </div>
 
         <header className="log-head">
           <div className="log-head-row">
             <div>
               <p className="eyebrow" style={{ marginBottom: 8 }}>
-                {isDone ? 'Workout filed' : 'Quick workout · in progress'}
+                {isDone ? 'Workout filed' : isSkipped ? 'Workout skipped' : 'Quick workout · in progress'}
               </p>
               <h1 className="log-title">Workout</h1>
               <div className="log-sub">
@@ -89,7 +91,7 @@ export default async function WorkoutPage({ params }: { params: Promise<{ sessio
                 {isDone && session.note ? <span>“{session.note}”</span> : null}
               </div>
             </div>
-            {!isDone && (
+            {!readOnly && (
               <div className="log-progress">
                 <div className="log-progress-meta">
                   <span>Logged work</span>
@@ -131,12 +133,12 @@ export default async function WorkoutPage({ params }: { params: Promise<{ sessio
                 reps: p.reps,
                 rir: p.rir,
               }))}
-              disabled={isDone}
+              disabled={readOnly}
             />
           );
         })}
 
-        {!isDone && (
+        {!readOnly && (
           <section className="sec" aria-labelledby="exercise-picker-title">
             <div className="sec-head">
               <h2 id="exercise-picker-title" className="sec-title">
@@ -158,10 +160,10 @@ export default async function WorkoutPage({ params }: { params: Promise<{ sessio
           </section>
         )}
 
-        {isDone ? (
+        {readOnly ? (
           <div className="finish-bar">
             <div className="finish-meta">
-              Filed · <LiveSetCount initial={doneSets} /> · <LiveVolume initial={totalVolume} /> volume
+              {isDone ? 'Filed' : 'Skipped'} · <LiveSetCount initial={doneSets} /> · <LiveVolume initial={totalVolume} /> volume
             </div>
             <div className="row" style={{ flexWrap: 'wrap' }}>
               <Link href="/progress" className="btn">View progress</Link>
@@ -193,7 +195,7 @@ export default async function WorkoutPage({ params }: { params: Promise<{ sessio
   }
 
   const [prescriptions, logs] = await Promise.all([
-    getPrescriptionsForDay(session.day_id),
+    getPrescriptionsForDay(session.day_id, session.assignment_id),
     getSetLogsForSession(session.id),
   ]);
   const logsByRx = new Map<string, typeof logs>();
@@ -207,8 +209,8 @@ export default async function WorkoutPage({ params }: { params: Promise<{ sessio
   const previousByRx = new Map(
     await Promise.all(
       prescriptions.map(async (p) => {
-        const sets = await getLastSessionSetsForPrescription(p.id, user.id);
-        return [p.id, sets.filter((l) => l.session_id !== session.id)] as const;
+        const sets = await getLastSessionSetsForPrescription(p.id, user.id, session.id);
+        return [p.id, sets] as const;
       }),
     ),
   );
@@ -219,6 +221,8 @@ export default async function WorkoutPage({ params }: { params: Promise<{ sessio
   const doneSets = logs.filter((l) => l.completed).length;
   const pct = totalSets > 0 ? Math.round((doneSets / totalSets) * 100) : 0;
   const isDone = session.status === 'done';
+  const isSkipped = session.status === 'skipped';
+  const readOnly = session.status !== 'in_progress';
 
   return (
     <AppShell active="/today">
@@ -228,14 +232,14 @@ export default async function WorkoutPage({ params }: { params: Promise<{ sessio
       <div className="topline">
         <Link href="/today">← Today</Link>
         <span>{session.mesocycle_name} · W{String(week).padStart(2, '0')} · {fmtDate(session.date)}</span>
-        <span>{isDone ? 'Filed' : 'Live session'}</span>
+        <span>{isDone ? 'Filed' : isSkipped ? 'Skipped' : 'Live session'}</span>
       </div>
 
       <header className="log-head">
         <div className="log-head-row">
           <div>
             <p className="eyebrow" style={{ marginBottom: 8 }}>
-              {isDone ? 'Session filed' : 'Session in progress'}
+              {isDone ? 'Session filed' : isSkipped ? 'Session skipped' : 'Session in progress'}
             </p>
             <h1 className="log-title">{session.day_name}</h1>
             <div className="log-sub">
@@ -336,7 +340,7 @@ export default async function WorkoutPage({ params }: { params: Promise<{ sessio
                       exerciseName={p.exercise_name}
                       setIndex={i}
                       restSec={p.rest_sec}
-                      disabled={isDone}
+                      disabled={readOnly}
                       logId={existing?.id}
                       prev={prev ? { weightKg: prev.weight_kg, reps: prev.reps, rir: prev.rir, done: prev.completed } : undefined}
                       initial={{
@@ -370,7 +374,7 @@ export default async function WorkoutPage({ params }: { params: Promise<{ sessio
         <div className="finish-meta">
           <LiveCount initial={doneSets} total={totalSets} suffix="sets" /> · <strong>{pct}%</strong> complete
         </div>
-        {!isDone ? (
+        {!readOnly ? (
           <form action={finishSessionAction} className="finish-form">
             <input type="hidden" name="sessionId" value={session.id} />
             <label className="sr-only" htmlFor="note">Session note</label>

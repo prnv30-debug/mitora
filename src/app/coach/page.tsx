@@ -76,8 +76,8 @@ export default async function CoachPage() {
         </div>
         <div className="readout-cell">
           <div className="readout-k">Active assignments</div>
-          <div className="readout-v">{String(assignments.length).padStart(2, '0')}</div>
-          <div className="readout-sub">All time</div>
+          <div className="readout-v">{String(activeAssignments.length).padStart(2, '0')}</div>
+          <div className="readout-sub">Running now</div>
         </div>
       </div>
 

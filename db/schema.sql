@@ -14,6 +14,9 @@ CREATE TABLE IF NOT EXISTS sessions_auth (
   expires_at timestamptz NOT NULL,
   created_at timestamptz NOT NULL DEFAULT now()
 );
+ALTER TABLE sessions_auth ADD COLUMN IF NOT EXISTS token_hash text;
+CREATE UNIQUE INDEX IF NOT EXISTS idx_sessions_auth_token_hash
+  ON sessions_auth(token_hash) WHERE token_hash IS NOT NULL;
 
 CREATE TABLE IF NOT EXISTS auth_tokens (
   id text PRIMARY KEY,
@@ -95,6 +98,16 @@ CREATE TABLE IF NOT EXISTS assignments (
   created_at timestamptz NOT NULL DEFAULT now()
 );
 
+CREATE TABLE IF NOT EXISTS prescription_loads (
+  assignment_id text NOT NULL REFERENCES assignments(id) ON DELETE CASCADE,
+  prescription_id text NOT NULL REFERENCES prescriptions(id) ON DELETE CASCADE,
+  load_kg double precision NOT NULL CHECK (load_kg >= 0 AND load_kg <= 1000),
+  updated_at timestamptz NOT NULL DEFAULT now(),
+  PRIMARY KEY (assignment_id, prescription_id)
+);
+CREATE INDEX IF NOT EXISTS idx_prescription_loads_rx
+  ON prescription_loads(prescription_id);
+
 CREATE TABLE IF NOT EXISTS workout_sessions (
   id text PRIMARY KEY,
   assignment_id text REFERENCES assignments(id) ON DELETE CASCADE,
@@ -146,6 +159,27 @@ CREATE INDEX IF NOT EXISTS idx_days_meso ON days(mesocycle_id);
 CREATE INDEX IF NOT EXISTS idx_rx_day ON prescriptions(day_id);
 CREATE INDEX IF NOT EXISTS idx_assign_athlete ON assignments(athlete_id, active);
 CREATE INDEX IF NOT EXISTS idx_ws_athlete_date ON workout_sessions(athlete_id, date);
+CREATE INDEX IF NOT EXISTS idx_ws_assignment_slot
+  ON workout_sessions(assignment_id, day_id, week, date);
+
+-- Older builds could race and leave multiple live sessions for one athlete.
+-- Keep the newest one live and retire the rest without deleting their set logs.
+WITH duplicate_live_sessions AS (
+  SELECT id,
+         row_number() OVER (
+           PARTITION BY athlete_id
+           ORDER BY started_at DESC NULLS LAST, id DESC
+         ) AS rn
+  FROM workout_sessions
+  WHERE status = 'in_progress'
+)
+UPDATE workout_sessions s
+SET status = 'skipped', finished_at = COALESCE(s.finished_at, now())
+FROM duplicate_live_sessions d
+WHERE s.id = d.id AND d.rn > 1;
+
+CREATE UNIQUE INDEX IF NOT EXISTS idx_ws_one_live_per_athlete
+  ON workout_sessions(athlete_id) WHERE status = 'in_progress';
 CREATE INDEX IF NOT EXISTS idx_session_exercises_session ON session_exercises(session_id, order_index);
 CREATE INDEX IF NOT EXISTS idx_setlogs_session ON set_logs(session_id);
 CREATE INDEX IF NOT EXISTS idx_setlogs_prescription ON set_logs(prescription_id);
