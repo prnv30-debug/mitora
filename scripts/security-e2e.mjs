@@ -406,6 +406,68 @@ try {
   const srcRx = (await db.query('SELECT exercise_id, sets, rep_min, rep_max, rir_by_week, load_kg, step_kg, rest_sec FROM prescriptions p JOIN days d ON d.id = p.day_id WHERE d.mesocycle_id = $1', [blockId])).rows[0];
   ok('coach duplicates block into the same workspace', r.status === 303 && !!copyId && copyId !== blockId && copyRow?.workspace_id === wsA && copyRow?.name === 'Sec Plan (copy)' && Number(copyRow?.weeks) === 3, `${r.status} ${r.location} ${JSON.stringify(copyRow)}`);
   ok('duplicate copies days and prescriptions', copyDays.length === 1 && copyDays[0]?.name === 'Push' && !!copyRx && copyRx.exercise_id === bench.id && Number(copyRx.sets) === 3 && Number(copyRx.load_kg) === 40 && Number(copyRx.step_kg) === 2.5 && Number(copyRx.rest_sec) === 150 && JSON.stringify(copyRx.rir_by_week) === JSON.stringify(srcRx?.rir_by_week), `${JSON.stringify(copyDays)} ${JSON.stringify(copyRx)}`);
+  // --- Block editing, renaming, and usage locking ---
+  r = await A.req(`/plan/${blockId}`);
+  ok('coach block page links to block editing', r.status === 200 && r.text.includes(`/plan/${blockId}/edit`) && plainText(r.text).includes('Edit block'), `status ${r.status}`);
+
+  const editForm = await pageForm(A, `/plan/${copyId}/edit`, 'Save changes');
+  ok('coach can open edit builder for an unused block', editForm.page.status === 200 && editForm.idx >= 0 && editForm.fields.some(([k, v]) => k === 'mesocycleId' && v === copyId) && editForm.fields.some(([k, v]) => k === 'dayName' && v === 'Push'), `status ${editForm.page.status} idx=${editForm.idx} ${JSON.stringify(editForm.fields)}`);
+
+  r = await submit(A, `/plan/${copyId}/edit`, 'Save changes', {
+    name: 'Sec Plan Edited',
+    weeks: '3',
+    dayName: 'Push Edited',
+    dayPayload: JSON.stringify([{ exerciseId: 'ex_wrong', sets: 4, repMin: 8, repMax: 12, loadKg: 50, stepKg: 5, restSec: 90 }]),
+  });
+  const afterBadEdit = (await db.query('SELECT name FROM mesocycles WHERE id = $1', [copyId])).rows[0];
+  ok('block update rejects an unavailable exercise', r.text.includes('not available in this workspace') && afterBadEdit?.name === 'Sec Plan (copy)', `${r.status} ${r.text.slice(0, 300)} ${JSON.stringify(afterBadEdit)}`);
+
+  const editedPayload = JSON.stringify([
+    { exerciseId: bench.id, sets: 4, repMin: 8, repMax: 12, loadKg: 50, stepKg: 5, restSec: 90 },
+  ]);
+  r = await submit(A, `/plan/${copyId}/edit`, 'Save changes', {
+    name: 'Sec Plan Edited',
+    weeks: '3',
+    dayName: 'Push Edited',
+    dayPayload: editedPayload,
+  });
+  const editedMeso = (await db.query('SELECT name, weeks, goal FROM mesocycles WHERE id = $1', [copyId])).rows[0];
+  const editedDays = (await db.query('SELECT id, name FROM days WHERE mesocycle_id = $1 ORDER BY order_index', [copyId])).rows;
+  const editedRxs = (await db.query('SELECT p.exercise_id, p.sets, p.rep_min, p.rep_max, p.rir_by_week, p.load_kg, p.step_kg, p.rest_sec FROM prescriptions p JOIN days d ON d.id = p.day_id WHERE d.mesocycle_id = $1', [copyId])).rows;
+  ok('coach updates an unused block in place', r.status === 303 && r.location.includes(`/plan/${copyId}`), `${r.status} ${r.location} ${r.text.slice(0, 160)}`);
+  ok('block update replaces days and prescriptions safely', editedMeso?.name === 'Sec Plan Edited' && Number(editedMeso?.weeks) === 3 && editedMeso?.goal === 'hypertrophy' && editedDays.length === 1 && editedDays[0]?.name === 'Push Edited' && editedRxs.length === 1 && editedRxs[0]?.exercise_id === bench.id && Number(editedRxs[0]?.sets) === 4 && Number(editedRxs[0]?.load_kg) === 50 && Number(editedRxs[0]?.step_kg) === 5 && Number(editedRxs[0]?.rest_sec) === 90 && JSON.stringify(editedRxs[0]?.rir_by_week) === JSON.stringify([3, 1]), `${JSON.stringify(editedMeso)} ${JSON.stringify(editedDays)} ${JSON.stringify(editedRxs)}`);
+
+  const forgedEditFd = new FormData();
+  for (const [k, v] of editForm.fields) forgedEditFd.append(k, v);
+  forgedEditFd.set('name', 'Hijacked Edit');
+  forgedEditFd.set('weeks', '3');
+  forgedEditFd.set('dayName', 'Hijack');
+  forgedEditFd.set('dayPayload', editedPayload);
+  r = await C.req(`/plan/${ownBlock}/edit`, { method: 'POST', body: forgedEditFd, headers: { Accept: 'text/x-component', Origin: BASE } });
+  const afterForgedEdit = (await db.query('SELECT name FROM mesocycles WHERE id = $1', [copyId])).rows[0];
+  ok('athlete forged block update is rejected', r.text.includes('only workspace coaches can edit it') && afterForgedEdit?.name === 'Sec Plan Edited', `${r.status} ${r.text.slice(0, 300)} ${JSON.stringify(afterForgedEdit)}`);
+
+  const lockedForm = await pageForm(A, `/plan/${blockId}/edit`, 'Rename block');
+  ok('assigned block edit page is locked to rename only', lockedForm.page.status === 200 && plainText(lockedForm.page.text).includes('Program locked') && lockedForm.idx >= 0 && lockedForm.fields.some(([k, v]) => k === 'blockId' && v === blockId) && !lockedForm.page.text.includes('Save changes'), `status ${lockedForm.page.status} ${JSON.stringify(lockedForm.fields)}`);
+  r = await C.req(`/plan/${copyId}/edit`);
+  ok('athlete member gets 404 for block editing', r.status === 404, `status ${r.status}`);
+  r = await B.req(`/plan/${copyId}/edit`);
+  ok('non-member gets 404 for block editing', r.status === 404, `status ${r.status}`);
+
+  const origBeforeForgeRename = (await db.query('SELECT name FROM mesocycles WHERE id = $1', [blockId])).rows[0]?.name;
+  const renameFd = new FormData();
+  for (const [k, v] of lockedForm.fields) renameFd.append(k, v);
+  renameFd.set('name', 'Hijacked Plan');
+  r = await C.req(`/plan/${ownBlock}/edit`, { method: 'POST', body: renameFd, headers: { Accept: 'text/x-component', Origin: BASE } });
+  const origAfterForgeRename = (await db.query('SELECT name FROM mesocycles WHERE id = $1', [blockId])).rows[0]?.name;
+  ok('athlete forged block rename is rejected', r.text.includes('only workspace coaches can rename it') && origBeforeForgeRename === 'Sec Plan' && origAfterForgeRename === 'Sec Plan', `${r.status} ${r.text.slice(0, 300)} ${origBeforeForgeRename} -> ${origAfterForgeRename}`);
+
+  r = await submit(A, `/plan/${blockId}/edit`, 'Rename block', { name: 'Sec Plan v2' });
+  const renamedMeso = (await db.query('SELECT name, weeks FROM mesocycles WHERE id = $1', [blockId])).rows[0];
+  const renamedDays = (await db.query('SELECT id, name FROM days WHERE mesocycle_id = $1', [blockId])).rows;
+  const renamedRx = (await db.query('SELECT p.exercise_id, p.sets, p.load_kg, p.rest_sec FROM prescriptions p JOIN days d ON d.id = p.day_id WHERE d.mesocycle_id = $1', [blockId])).rows[0];
+  ok('coach renames an assigned block without touching its program', r.status === 200 && renamedMeso?.name === 'Sec Plan v2' && renamedDays.length === 1 && renamedDays[0]?.name === 'Push' && renamedRx?.exercise_id === bench.id && Number(renamedRx?.sets) === 3 && Number(renamedRx?.load_kg) === 40 && Number(renamedRx?.rest_sec) === 150, `${r.status} ${JSON.stringify(renamedMeso)} ${JSON.stringify(renamedDays)} ${JSON.stringify(renamedRx)} ${r.text.slice(0, 200)}`);
+
   const dupFd = new FormData();
   for (const [k, v] of dupForm.fields) dupFd.append(k, v);
   r = await C.req(`/plan/${ownBlock}`, { method: 'POST', body: dupFd, headers: { Accept: 'text/x-component', Origin: BASE } });
@@ -570,6 +632,48 @@ try {
   const overrides = (await db.query('SELECT assignment_id, load_kg FROM prescription_loads WHERE prescription_id = $1 ORDER BY assignment_id', [rx.id])).rows;
   const baseAfterA = (await db.query('SELECT load_kg FROM prescriptions WHERE id = $1', [rx.id])).rows[0];
   ok('each assignment keeps its own progression load', r.status === 303 && overrides.length === 2 && overrides.every((x) => Number(x.load_kg) === 42.5) && Number(baseAfterA?.load_kg) === 40, `${r.status} ${JSON.stringify(overrides)} base=${JSON.stringify(baseAfterA)}`);
+
+  // --- Coach assigns a block from athlete detail ---
+  const athleteAssign = await pageForm(A, `/coach/${idC}?workspace=${wsA}`, 'Assign block');
+  ok('coach athlete detail offers assign block form', athleteAssign.page.status === 200 && athleteAssign.idx >= 0 && athleteAssign.fields.some(([k, v]) => k === 'athleteId' && v === idC) && athleteAssign.page.text.includes(`value="${copyId}"`) && plainText(athleteAssign.page.text).includes('(current)'), `status ${athleteAssign.page.status} idx=${athleteAssign.idx} ${JSON.stringify(athleteAssign.fields)}`);
+
+  r = await submit(A, `/coach/${idC}?workspace=${wsA}`, 'Assign block', { mesocycleId: copyId, startDate: TODAY });
+  const cAssignments = (await db.query(
+    `SELECT a.id, a.mesocycle_id, a.active
+     FROM assignments a JOIN mesocycles m ON m.id = a.mesocycle_id
+     WHERE m.workspace_id = $1 AND a.athlete_id = $2
+     ORDER BY a.created_at DESC, a.id DESC`,
+    [wsA, idC],
+  )).rows;
+  const activeC = cAssignments.find((a) => a.active);
+  const retiredOldAsgn = cAssignments.find((a) => a.id === asgn.id);
+  ok('coach assigns a block from athlete detail', r.text.includes('"ok":true') || r.text.includes('Assigned.'), `${r.status} ${r.text.slice(0, 200)}`);
+  ok('new assignment retires the previous active block', cAssignments.filter((a) => a.active).length === 1 && activeC?.mesocycle_id === copyId && activeC?.id !== asgn.id && retiredOldAsgn?.active === false, JSON.stringify(cAssignments));
+
+  r = await A.req(`/coach/${idC}?workspace=${wsA}`);
+  ok('coach detail reflects the newly assigned block', r.status === 200 && plainText(r.text).includes('Sec Plan Edited') && plainText(r.text).includes('Week 1 of 3') && plainText(r.text).includes('(current)'), `status ${r.status} ${plainText(r.text).slice(0, 500)}`);
+
+  const lockedCopy = await pageForm(A, `/plan/${copyId}/edit`, 'Rename block');
+  ok('newly assigned copy becomes edit-locked', lockedCopy.page.status === 200 && plainText(lockedCopy.page.text).includes('Program locked') && !lockedCopy.page.text.includes('Save changes'), `status ${lockedCopy.page.status}`);
+
+  const staleFd = new FormData();
+  for (const [k, v] of editForm.fields) staleFd.append(k, v);
+  staleFd.set('name', 'Sec Plan Hijacked');
+  staleFd.set('weeks', '3');
+  staleFd.set('dayName', 'Hijacked Day');
+  staleFd.set('dayPayload', JSON.stringify([{ exerciseId: bench.id, sets: 5, repMin: 5, repMax: 5, loadKg: 99, stepKg: 1, restSec: 300 }]));
+  r = await A.req(`/plan/${copyId}/edit`, { method: 'POST', body: staleFd, headers: { Accept: 'text/x-component', Origin: BASE } });
+  const staleMeso = (await db.query('SELECT name, weeks FROM mesocycles WHERE id = $1', [copyId])).rows[0];
+  const staleDays = (await db.query('SELECT id, name FROM days WHERE mesocycle_id = $1', [copyId])).rows;
+  const staleRx = (await db.query('SELECT p.sets, p.load_kg, p.rest_sec FROM prescriptions p JOIN days d ON d.id = p.day_id WHERE d.mesocycle_id = $1', [copyId])).rows[0];
+  ok('block update is rejected after the block becomes assigned', r.text.includes('assignments or sessions'), `${r.status} ${r.text.slice(0, 300)}`);
+  ok('rejected stale update leaves the assigned block unchanged', staleMeso?.name === 'Sec Plan Edited' && staleDays.length === 1 && staleDays[0]?.name === 'Push Edited' && Number(staleRx?.sets) === 4 && Number(staleRx?.load_kg) === 50 && Number(staleRx?.rest_sec) === 90, `${JSON.stringify(staleMeso)} ${JSON.stringify(staleDays)} ${JSON.stringify(staleRx)}`);
+
+  r = await submit(A, `/plan/${copyId}/edit`, 'Rename block', { name: 'Sec Plan Copy v2' });
+  const renamedCopy = (await db.query('SELECT name, weeks FROM mesocycles WHERE id = $1', [copyId])).rows[0];
+  const renamedCopyDays = (await db.query('SELECT id, name FROM days WHERE mesocycle_id = $1', [copyId])).rows;
+  const renamedCopyRx = (await db.query('SELECT p.sets, p.load_kg, p.rest_sec FROM prescriptions p JOIN days d ON d.id = p.day_id WHERE d.mesocycle_id = $1', [copyId])).rows[0];
+  ok('assigned copy can still be renamed without changing its program', r.status === 200 && renamedCopy?.name === 'Sec Plan Copy v2' && Number(renamedCopy?.weeks) === 3 && renamedCopyDays.length === 1 && renamedCopyDays[0]?.name === 'Push Edited' && Number(renamedCopyRx?.sets) === 4 && Number(renamedCopyRx?.load_kg) === 50 && Number(renamedCopyRx?.rest_sec) === 90, `${r.status} ${JSON.stringify(renamedCopy)} ${JSON.stringify(renamedCopyDays)} ${JSON.stringify(renamedCopyRx)}`);
 
   // --- Export: CSV injection neutralised, rate limited ---
   const cSession = (await db.query(`SELECT ws.id AS sid FROM workout_sessions ws JOIN assignments a ON a.id = ws.assignment_id JOIN mesocycles m ON m.id = a.mesocycle_id WHERE m.workspace_id = $1 AND ws.athlete_id = $2 AND ws.status = 'done' LIMIT 1`, [wsA, idC])).rows[0];
