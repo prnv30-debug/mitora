@@ -7,8 +7,8 @@ export const dynamic = 'force-dynamic';
 
 function csvCell(v: unknown): string {
   let s = v == null ? '' : String(v);
-  // Neutralise spreadsheet formula injection in notes and other text cells.
-  if (/^[=+\-@\t\r]/.test(s)) s = `'${s}`;
+  // Neutralise formulas hidden behind leading whitespace or control characters.
+  if (/^[\s\u0000-\u001f\u007f]*[=+\-@]/.test(s)) s = `'${s}`;
   return /[",\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
 }
 

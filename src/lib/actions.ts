@@ -5,7 +5,6 @@ import { revalidatePath } from 'next/cache';
 import { z } from 'zod';
 import { query, queryOne, queryRun, withTx, uid, todayDate, inviteCode } from './db';
 import {
-  createSession,
   destroySession,
   replaceSession,
   getAuthUser,
@@ -15,7 +14,6 @@ import {
 } from './auth';
 import { ensureBuiltinExercises, createPersonalWorkspace } from './seed';
 import { computeProgression, roundLoad } from './engine/progression';
-import { getLastSessionSetsForPrescription } from './queries';
 import { clientIp, rateLimitDb } from './rate-limit';
 import { isEmailConfigured } from './email';
 import {
@@ -46,7 +44,11 @@ const passwordSchema = z
   .refine((v) => Buffer.byteLength(v, 'utf8') <= 72, 'Password is too long.')
   .refine((v) => !COMMON_PASSWORDS.has(v.toLowerCase()), 'That password is too common. Pick something unique.');
 
-const loginPasswordSchema = z.string().max(200);
+const loginPasswordSchema = z
+  .string()
+  .min(1)
+  .max(72)
+  .refine((v) => Buffer.byteLength(v, 'utf8') <= 72);
 
 const authTokenSchema = z.string().min(20).max(200).regex(/^[A-Za-z0-9_-]+$/);
 
@@ -55,7 +57,15 @@ const INVALID_VERIFY_LINK =
   'This verification link is invalid or has expired. Request a new one from Settings.';
 
 function cleanName(value: unknown, max: number): string {
-  return String(value ?? '').replace(/\s+/g, ' ').trim().slice(0, max);
+  return String(value ?? '')
+    .replace(/[\u0000-\u001f\u007f]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, max);
+}
+
+function cleanNote(value: unknown, max: number): string {
+  return String(value ?? '').replace(/\u0000/g, '').trim().slice(0, max);
 }
 
 function isCalendarDate(value: string): boolean {
@@ -90,12 +100,12 @@ export async function registerAction(_prev: ActionState, formData: FormData): Pr
   if (!passParsed.success) return { error: passParsed.error.issues[0]?.message ?? 'Invalid password.' };
   const email = emailParsed.data;
 
+  const passwordHash = await hashPassword(passParsed.data);
   const existing = await queryOne<{ id: string }>('SELECT id FROM users WHERE email = $1', [email]);
   if (existing) return { error: 'An account with this email already exists.' };
 
   await ensureBuiltinExercises();
   const userId = uid('usr');
-  const passwordHash = await hashPassword(passParsed.data);
   const verificationRequired = isEmailConfigured();
   try {
     await withTx(async (client) => {
@@ -111,7 +121,7 @@ export async function registerAction(_prev: ActionState, formData: FormData): Pr
     }
     throw err;
   }
-  await createSession(userId);
+  await replaceSession(userId);
   if (verificationRequired) {
     try {
       const token = await issueAuthToken(userId, 'verify');
@@ -177,6 +187,12 @@ export async function resetPasswordAction(_prev: ActionState, formData: FormData
     return { error: `Too many attempts. Try again in ${Math.max(1, Math.ceil(rl.retryInSec / 60))} min.` };
   }
   const tokenHash = hashAuthToken(tokenParsed.data);
+  const validToken = await queryOne<{ user_id: string }>(
+    `SELECT user_id FROM auth_tokens
+     WHERE token_hash = $1 AND purpose = 'reset' AND expires_at > now()`,
+    [tokenHash],
+  );
+  if (!validToken) return { error: INVALID_RESET_LINK };
   const passwordHash = await hashPassword(passParsed.data);
   const consumed = await withTx(async (client) => {
     const token = await client.query<{ user_id: string }>(
@@ -305,12 +321,14 @@ export async function createWorkspaceAction(_prev: ActionState, formData: FormDa
   const name = cleanName(formData.get('name'), 80);
   if (name.length < 2) return { error: 'Workspace name is too short.' };
   const wsId = uid('ws');
-  await queryRun('INSERT INTO workspaces (id,name,owner_id,invite_code) VALUES ($1,$2,$3,$4)', [
-    wsId, name, user.id, inviteCode(),
-  ]);
-  await queryRun('INSERT INTO memberships (id,workspace_id,user_id,role) VALUES ($1,$2,$3,$4)', [
-    uid('mem'), wsId, user.id, 'coach',
-  ]);
+  await withTx(async (client) => {
+    await client.query('INSERT INTO workspaces (id,name,owner_id,invite_code) VALUES ($1,$2,$3,$4)', [
+      wsId, name, user.id, inviteCode(),
+    ]);
+    await client.query('INSERT INTO memberships (id,workspace_id,user_id,role) VALUES ($1,$2,$3,$4)', [
+      uid('mem'), wsId, user.id, 'coach',
+    ]);
+  });
   revalidatePath('/', 'layout');
   redirect('/coach');
 }
@@ -330,20 +348,18 @@ export async function joinWorkspaceAction(_prev: ActionState, formData: FormData
   if (!/^[a-z0-9]{6,32}$/.test(code)) return { error: 'Invite code not found.' };
   const ws = await queryOne<{ id: string }>('SELECT id FROM workspaces WHERE lower(invite_code) = $1', [code]);
   if (!ws) return { error: 'Invite code not found.' };
-  const exists = await queryOne<{ id: string }>('SELECT id FROM memberships WHERE workspace_id = $1 AND user_id = $2', [
-    ws.id, user.id,
-  ]);
-  if (!exists) {
-    await queryRun('INSERT INTO memberships (id,workspace_id,user_id,role) VALUES ($1,$2,$3,$4)', [
-      uid('mem'), ws.id, user.id, 'athlete',
-    ]);
-  }
+  await queryRun(
+    `INSERT INTO memberships (id,workspace_id,user_id,role)
+     VALUES ($1,$2,$3,'athlete')
+     ON CONFLICT (workspace_id, user_id) DO NOTHING`,
+    [uid('mem'), ws.id, user.id],
+  );
   revalidatePath('/', 'layout');
   redirect('/today');
 }
 
 const rxSchema = z.object({
-  exerciseId: z.string().min(1),
+  exerciseId: z.string().min(1).max(100),
   sets: z.coerce.number().int().min(1).max(10),
   repMin: z.coerce.number().int().min(1).max(50),
   repMax: z.coerce.number().int().min(1).max(50),
@@ -390,8 +406,10 @@ export async function createMesocycleAction(_prev: ActionState, formData: FormDa
   const exerciseIds = new Set<string>();
   for (let di = 0; di < dayNames.length; di++) {
     let items: unknown[] = [];
+    const payload = payloads[di] ?? '[]';
+    if (payload.length > 50_000) return { error: `Day ${di + 1} payload is too large.` };
     try {
-      const raw = JSON.parse(payloads[di] ?? '[]') as unknown;
+      const raw = JSON.parse(payload) as unknown;
       items = Array.isArray(raw) ? raw : [];
     } catch {
       items = [];
@@ -407,6 +425,7 @@ export async function createMesocycleAction(_prev: ActionState, formData: FormDa
     parsedDays.push(rows);
   }
 
+  await ensureBuiltinExercises();
   const validExercises = await query<{ id: string }>(
     'SELECT id FROM exercises WHERE id = ANY($1::text[]) AND (is_builtin OR workspace_id = $2)',
     [[...exerciseIds], workspaceId],
@@ -416,32 +435,33 @@ export async function createMesocycleAction(_prev: ActionState, formData: FormDa
   }
 
   const mesoId = uid('meso');
-  await ensureBuiltinExercises();
-  await queryRun(
-    'INSERT INTO mesocycles (id,workspace_id,name,weeks,goal,created_by) VALUES ($1,$2,$3,$4,$5,$6)',
-    [mesoId, workspaceId, name, weeks, 'hypertrophy', user.id],
-  );
+  await withTx(async (client) => {
+    await client.query(
+      'INSERT INTO mesocycles (id,workspace_id,name,weeks,goal,created_by) VALUES ($1,$2,$3,$4,$5,$6)',
+      [mesoId, workspaceId, name, weeks, 'hypertrophy', user.id],
+    );
 
-  for (let di = 0; di < dayNames.length; di++) {
-    const dayId = uid('day');
-    await queryRun('INSERT INTO days (id,mesocycle_id,name,order_index) VALUES ($1,$2,$3,$4)', [
-      dayId, mesoId, dayNames[di], di,
-    ]);
-    const rows = parsedDays[di]!;
-    for (let li = 0; li < rows.length; li++) {
-      const v = rows[li]!;
-      await queryRun(
-        `INSERT INTO prescriptions
-           (id,day_id,exercise_id,order_index,sets,rep_min,rep_max,rir_by_week,load_kg,step_kg,rest_sec)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)`,
-        [
-          uid('rx'), dayId, v.exerciseId, li, v.sets,
-          Math.min(v.repMin, v.repMax), Math.max(v.repMin, v.repMax),
-          JSON.stringify(rirCurve(weeks)), v.loadKg, v.stepKg, v.restSec,
-        ],
-      );
+    for (let di = 0; di < dayNames.length; di++) {
+      const dayId = uid('day');
+      await client.query('INSERT INTO days (id,mesocycle_id,name,order_index) VALUES ($1,$2,$3,$4)', [
+        dayId, mesoId, dayNames[di], di,
+      ]);
+      const rows = parsedDays[di]!;
+      for (let li = 0; li < rows.length; li++) {
+        const v = rows[li]!;
+        await client.query(
+          `INSERT INTO prescriptions
+             (id,day_id,exercise_id,order_index,sets,rep_min,rep_max,rir_by_week,load_kg,step_kg,rest_sec)
+           VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)`,
+          [
+            uid('rx'), dayId, v.exerciseId, li, v.sets,
+            Math.min(v.repMin, v.repMax), Math.max(v.repMin, v.repMax),
+            JSON.stringify(rirCurve(weeks)), v.loadKg, v.stepKg, v.restSec,
+          ],
+        );
+      }
     }
-  }
+  });
 
   revalidatePath('/plan');
   revalidatePath('/coach');
@@ -474,16 +494,21 @@ export async function assignMesocycleAction(_prev: ActionState, formData: FormDa
   );
   if (!athleteOk) return { error: 'That athlete is not in this workspace.' };
 
-  await queryRun(
-    `UPDATE assignments SET active = false
-     WHERE athlete_id = $1 AND active
-       AND mesocycle_id IN (SELECT id FROM mesocycles WHERE workspace_id = $2)`,
-    [athleteId, meso.workspace_id],
-  );
-  await queryRun(
-    'INSERT INTO assignments (id,mesocycle_id,athlete_id,start_date,active) VALUES ($1,$2,$3,$4,true)',
-    [uid('asgn'), mesocycleId, athleteId, startDate],
-  );
+  await withTx(async (client) => {
+    await client.query('SELECT pg_advisory_xact_lock(hashtextextended($1, 0))', [
+      `assign:${meso.workspace_id}:${athleteId}`,
+    ]);
+    await client.query(
+      `UPDATE assignments SET active = false
+       WHERE athlete_id = $1 AND active
+         AND mesocycle_id IN (SELECT id FROM mesocycles WHERE workspace_id = $2)`,
+      [athleteId, meso.workspace_id],
+    );
+    await client.query(
+      'INSERT INTO assignments (id,mesocycle_id,athlete_id,start_date,active) VALUES ($1,$2,$3,$4,true)',
+      [uid('asgn'), mesocycleId, athleteId, startDate],
+    );
+  });
   revalidatePath('/plan');
   revalidatePath('/coach');
   revalidatePath('/today');
@@ -496,20 +521,23 @@ export async function startWorkoutAction(): Promise<void> {
   const rl = await rateLimitDb(`workout-start:${user.id}`, 60, 60 * 60);
   if (!rl.ok) redirect('/today');
 
-  const existing = await queryOne<{ id: string }>(
-    `SELECT id FROM workout_sessions
-     WHERE athlete_id = $1 AND status = 'in_progress'
-     ORDER BY started_at DESC NULLS LAST LIMIT 1`,
-    [user.id],
-  );
-  if (existing) redirect(`/workout/${existing.id}`);
-
-  const sessionId = uid('ses');
-  await queryRun(
-    `INSERT INTO workout_sessions (id,athlete_id,date,status,started_at)
-     VALUES ($1,$2,$3,'in_progress',now())`,
-    [sessionId, user.id, todayDate()],
-  );
+  const sessionId = await withTx(async (client) => {
+    await client.query('SELECT pg_advisory_xact_lock(hashtextextended($1, 0))', [`live:${user.id}`]);
+    const existing = await client.query<{ id: string }>(
+      `SELECT id FROM workout_sessions
+       WHERE athlete_id = $1 AND status = 'in_progress'
+       ORDER BY started_at DESC NULLS LAST, id DESC LIMIT 1`,
+      [user.id],
+    );
+    if (existing.rows[0]) return existing.rows[0].id;
+    const id = uid('ses');
+    await client.query(
+      `INSERT INTO workout_sessions (id,athlete_id,date,status,started_at)
+       VALUES ($1,$2,$3,'in_progress',now())`,
+      [id, user.id, todayDate()],
+    );
+    return id;
+  });
   revalidatePath('/today');
   redirect(`/workout/${sessionId}`);
 }
@@ -519,26 +547,27 @@ export async function addWorkoutExerciseAction(formData: FormData): Promise<void
   if (!user) redirect('/login');
   const sessionId = String(formData.get('sessionId') ?? '');
   const exerciseId = String(formData.get('exerciseId') ?? '');
-  if (!sessionId || !exerciseId) return;
+  if (!sessionId || sessionId.length > 100 || !exerciseId || exerciseId.length > 100) return;
   const rl = await rateLimitDb(`workout-ex:${user.id}`, 300, 15 * 60);
   if (!rl.ok) return;
 
-  const session = await queryOne<{ id: string }>(
-    `SELECT id FROM workout_sessions
-     WHERE id = $1 AND athlete_id = $2 AND status = 'in_progress' AND day_id IS NULL`,
-    [sessionId, user.id],
-  );
-  if (!session) return;
-
-  const exercise = await queryOne<{ id: string }>(
-    `SELECT e.id FROM exercises e
-     WHERE e.id = $1
-       AND (e.is_builtin OR e.workspace_id IN (SELECT workspace_id FROM memberships WHERE user_id = $2))`,
-    [exerciseId, user.id],
-  );
-  if (!exercise) return;
-
   await withTx(async (client) => {
+    const session = await client.query<{ id: string }>(
+      `SELECT id FROM workout_sessions
+       WHERE id = $1 AND athlete_id = $2 AND status = 'in_progress' AND day_id IS NULL
+       FOR UPDATE`,
+      [sessionId, user.id],
+    );
+    if (!session.rows[0]) return;
+
+    const exercise = await client.query<{ id: string }>(
+      `SELECT e.id FROM exercises e
+       WHERE e.id = $1
+         AND (e.is_builtin OR e.workspace_id IN (SELECT workspace_id FROM memberships WHERE user_id = $2))`,
+      [exerciseId, user.id],
+    );
+    if (!exercise.rows[0]) return;
+
     const order = await client.query<{ next: number }>(
       'SELECT COALESCE(MAX(order_index) + 1, 0)::int AS next FROM session_exercises WHERE session_id = $1',
       [sessionId],
@@ -558,23 +587,32 @@ export async function removeWorkoutExerciseAction(formData: FormData): Promise<v
   if (!user) redirect('/login');
   const sessionId = String(formData.get('sessionId') ?? '');
   const sessionExerciseId = String(formData.get('sessionExerciseId') ?? '');
-  if (!sessionId || !sessionExerciseId) return;
+  if (!sessionId || sessionId.length > 100 || !sessionExerciseId || sessionExerciseId.length > 100) return;
+  const rl = await rateLimitDb(`workout-ex:${user.id}`, 300, 15 * 60);
+  if (!rl.ok) return;
 
-  const row = await queryOne<{ id: string }>(
-    `SELECT se.id FROM session_exercises se
-     JOIN workout_sessions s ON s.id = se.session_id
-     WHERE se.id = $1 AND se.session_id = $2 AND s.athlete_id = $3
-       AND s.status = 'in_progress' AND s.day_id IS NULL`,
-    [sessionExerciseId, sessionId, user.id],
-  );
-  if (!row) return;
-  await queryRun(
-    `DELETE FROM session_exercises se
-     WHERE se.id = $1 AND NOT EXISTS (
-       SELECT 1 FROM set_logs sl WHERE sl.session_exercise_id = se.id
-     )`,
-    [sessionExerciseId],
-  );
+  await withTx(async (client) => {
+    const session = await client.query<{ id: string }>(
+      `SELECT id FROM workout_sessions
+       WHERE id = $1 AND athlete_id = $2 AND status = 'in_progress' AND day_id IS NULL
+       FOR UPDATE`,
+      [sessionId, user.id],
+    );
+    if (!session.rows[0]) return;
+    const row = await client.query<{ id: string }>(
+      `SELECT se.id FROM session_exercises se
+       WHERE se.id = $1 AND se.session_id = $2`,
+      [sessionExerciseId, sessionId],
+    );
+    if (!row.rows[0]) return;
+    await client.query(
+      `DELETE FROM session_exercises se
+       WHERE se.id = $1 AND NOT EXISTS (
+         SELECT 1 FROM set_logs sl WHERE sl.session_exercise_id = se.id
+       )`,
+      [sessionExerciseId],
+    );
+  });
   revalidatePath(`/workout/${sessionId}`);
 }
 
@@ -582,12 +620,19 @@ export async function discardWorkoutAction(formData: FormData): Promise<void> {
   const user = await getAuthUser();
   if (!user) redirect('/login');
   const sessionId = String(formData.get('sessionId') ?? '');
-  if (!sessionId) redirect('/today');
-  await queryRun(
-    `DELETE FROM workout_sessions
-     WHERE id = $1 AND athlete_id = $2 AND status = 'in_progress' AND day_id IS NULL`,
-    [sessionId, user.id],
-  );
+  if (!sessionId || sessionId.length > 100) redirect('/today');
+  const rl = await rateLimitDb(`workout-discard:${user.id}`, 60, 60 * 60);
+  if (!rl.ok) redirect('/today');
+  await withTx(async (client) => {
+    const session = await client.query<{ id: string }>(
+      `SELECT id FROM workout_sessions
+       WHERE id = $1 AND athlete_id = $2 AND status = 'in_progress' AND day_id IS NULL
+       FOR UPDATE`,
+      [sessionId, user.id],
+    );
+    if (!session.rows[0]) return;
+    await client.query('DELETE FROM workout_sessions WHERE id = $1', [sessionId]);
+  });
   revalidatePath('/today');
   revalidatePath('/progress');
   redirect('/today');
@@ -596,63 +641,94 @@ export async function discardWorkoutAction(formData: FormData): Promise<void> {
 export async function startSessionAction(formData: FormData): Promise<void> {
   const user = await getAuthUser();
   if (!user) redirect('/login');
+  const rl = await rateLimitDb(`session-start:${user.id}`, 60, 60 * 60);
+  if (!rl.ok) redirect('/today');
   const assignmentId = String(formData.get('assignmentId') ?? '');
   const dayId = String(formData.get('dayId') ?? '');
-  const week = Math.trunc(Number(formData.get('week') ?? 1));
+  const week = Number(formData.get('week'));
   const date = String(formData.get('date') ?? todayDate());
-  if (!isCalendarDate(date) || !Number.isInteger(week) || week < 1 || week > 52) redirect('/today');
-
-  const live = await queryOne<{ id: string }>(
-    `SELECT id FROM workout_sessions
-     WHERE athlete_id = $1 AND status = 'in_progress'
-     ORDER BY started_at DESC NULLS LAST LIMIT 1`,
-    [user.id],
-  );
-  if (live) redirect(`/workout/${live.id}`);
-
-  const assignment = await queryOne<{ id: string; mesocycle_id: string; weeks: number; start_date: string }>(
-    `SELECT a.id, a.mesocycle_id, m.weeks, a.start_date
-     FROM assignments a JOIN mesocycles m ON m.id = a.mesocycle_id
-     WHERE a.id = $1 AND a.athlete_id = $2 AND a.active`,
-    [assignmentId, user.id],
-  );
-  if (!assignment) redirect('/today');
-  if (week > Number(assignment.weeks)) redirect('/today');
-  const startMs = new Date(`${String(assignment.start_date).slice(0, 10)}T00:00:00Z`).getTime();
-  const dateMs = new Date(`${date}T00:00:00Z`).getTime();
-  if (dateMs < startMs || dateMs > startMs + (Number(assignment.weeks) * 7 + 7) * 86400000) {
+  if (
+    !assignmentId || assignmentId.length > 100 ||
+    !dayId || dayId.length > 100 ||
+    !isCalendarDate(date) || !Number.isInteger(week) || week < 1 || week > 52
+  ) {
     redirect('/today');
   }
 
-  const day = await queryOne<{ id: string }>(
-    'SELECT id FROM days WHERE id = $1 AND mesocycle_id = $2',
-    [dayId, assignment.mesocycle_id],
-  );
-  if (!day) redirect('/today');
-
-  const existing = await queryOne<{ id: string }>(
-    `SELECT id FROM workout_sessions
-     WHERE assignment_id = $1 AND day_id = $2 AND week = $3 AND date = $4
-       AND status IN ('planned','in_progress')
-     LIMIT 1`,
-    [assignmentId, dayId, week, date],
-  );
-
-  if (existing) {
-    await queryRun(
-      "UPDATE workout_sessions SET status = 'in_progress', started_at = COALESCE(started_at, now()) WHERE id = $1",
-      [existing.id],
+  const sessionId = await withTx(async (client) => {
+    await client.query('SELECT pg_advisory_xact_lock(hashtextextended($1, 0))', [`live:${user.id}`]);
+    const live = await client.query<{ id: string }>(
+      `SELECT id FROM workout_sessions
+       WHERE athlete_id = $1 AND status = 'in_progress'
+       ORDER BY started_at DESC NULLS LAST, id DESC LIMIT 1`,
+      [user.id],
     );
-    redirect(`/workout/${existing.id}`);
-  }
+    if (live.rows[0]) return live.rows[0].id;
 
-  const sessionId = uid('ses');
-  await queryRun(
-    `INSERT INTO workout_sessions
-       (id,assignment_id,athlete_id,mesocycle_id,week,day_id,date,status,started_at)
-     VALUES ($1,$2,$3,$4,$5,$6,$7,'in_progress',now())`,
-    [sessionId, assignmentId, user.id, assignment.mesocycle_id, week, dayId, date],
-  );
+    const assignment = await client.query<{ id: string; mesocycle_id: string; weeks: number; start_date: string }>(
+      `SELECT a.id, a.mesocycle_id, m.weeks, a.start_date
+       FROM assignments a JOIN mesocycles m ON m.id = a.mesocycle_id
+       WHERE a.id = $1 AND a.athlete_id = $2 AND a.active
+       FOR SHARE OF a`,
+      [assignmentId, user.id],
+    );
+    const asgn = assignment.rows[0];
+    if (!asgn) return null;
+
+    const startMs = new Date(`${String(asgn.start_date).slice(0, 10)}T00:00:00Z`).getTime();
+    const dateMs = new Date(`${date}T00:00:00Z`).getTime();
+    const todayMs = new Date(`${todayDate()}T00:00:00Z`).getTime();
+    const computedWeek = Math.floor((dateMs - startMs) / (7 * 86400000)) + 1;
+    if (
+      !Number.isFinite(startMs) || !Number.isFinite(dateMs) ||
+      dateMs < startMs || dateMs > todayMs ||
+      computedWeek < 1 || computedWeek > Number(asgn.weeks) ||
+      computedWeek !== week
+    ) {
+      return null;
+    }
+
+    const day = await client.query<{ id: string }>(
+      'SELECT id FROM days WHERE id = $1 AND mesocycle_id = $2',
+      [dayId, asgn.mesocycle_id],
+    );
+    if (!day.rows[0]) return null;
+
+    const alreadyDone = await client.query<{ id: string }>(
+      `SELECT id FROM workout_sessions
+       WHERE assignment_id = $1 AND day_id = $2 AND week = $3 AND status = 'done'
+       LIMIT 1`,
+      [assignmentId, dayId, week],
+    );
+    if (alreadyDone.rows[0]) return null;
+
+    const existing = await client.query<{ id: string }>(
+      `SELECT id FROM workout_sessions
+       WHERE assignment_id = $1 AND day_id = $2 AND week = $3 AND date = $4
+         AND status IN ('planned','in_progress')
+       LIMIT 1`,
+      [assignmentId, dayId, week, date],
+    );
+    if (existing.rows[0]) {
+      await client.query(
+        `UPDATE workout_sessions
+         SET status = 'in_progress', started_at = COALESCE(started_at, now())
+         WHERE id = $1`,
+        [existing.rows[0].id],
+      );
+      return existing.rows[0].id;
+    }
+
+    const id = uid('ses');
+    await client.query(
+      `INSERT INTO workout_sessions
+         (id,assignment_id,athlete_id,mesocycle_id,week,day_id,date,status,started_at)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,'in_progress',now())`,
+      [id, assignmentId, user.id, asgn.mesocycle_id, week, dayId, date],
+    );
+    return id;
+  });
+  if (!sessionId) redirect('/today');
   revalidatePath('/today');
   redirect(`/workout/${sessionId}`);
 }
@@ -674,26 +750,34 @@ export async function logSetAction(formData: FormData): Promise<void> {
     !isIntIn(reps, 1, 100) || !isIntIn(rir, 0, 5) || !pain
   ) return;
 
-  const session = await queryOne<{ id: string; status: string; day_id: string }>(
-    'SELECT id, status, day_id FROM workout_sessions WHERE id = $1 AND athlete_id = $2',
-    [sessionId, user.id],
-  );
-  if (!session || session.status !== 'in_progress') return;
+  const rl = await rateLimitDb(`log-set:${user.id}`, 400, 5 * 60);
+  if (!rl.ok) return;
+  if (!sessionId || sessionId.length > 100 || !prescriptionId || prescriptionId.length > 100 ||
+      !exerciseId || exerciseId.length > 100) return;
 
-  const rx = await queryOne<{ sets: number }>(
-    'SELECT sets FROM prescriptions WHERE id = $1 AND day_id = $2 AND exercise_id = $3',
-    [prescriptionId, session.day_id, exerciseId],
-  );
-  if (!rx || setIndex >= rx.sets) return;
+  await withTx(async (client) => {
+    const session = await client.query<{ id: string; status: string; day_id: string | null }>(
+      'SELECT id, status, day_id FROM workout_sessions WHERE id = $1 AND athlete_id = $2 FOR UPDATE',
+      [sessionId, user.id],
+    );
+    const current = session.rows[0];
+    if (!current || current.status !== 'in_progress' || !current.day_id) return;
 
-  await queryRun(
-    `INSERT INTO set_logs (id,session_id,prescription_id,exercise_id,set_index,weight_kg,reps,rir,completed,pain,logged_at)
-     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,true,$9,now())
-     ON CONFLICT (session_id, prescription_id, set_index)
-     DO UPDATE SET weight_kg = EXCLUDED.weight_kg, reps = EXCLUDED.reps, rir = EXCLUDED.rir,
-       pain = EXCLUDED.pain, completed = true, logged_at = now()`,
-    [uid('log'), sessionId, prescriptionId, exerciseId, setIndex, weightKg, reps, rir, pain],
-  );
+    const rx = await client.query<{ sets: number }>(
+      'SELECT sets FROM prescriptions WHERE id = $1 AND day_id = $2 AND exercise_id = $3',
+      [prescriptionId, current.day_id, exerciseId],
+    );
+    if (!rx.rows[0] || setIndex >= rx.rows[0].sets) return;
+
+    await client.query(
+      `INSERT INTO set_logs (id,session_id,prescription_id,exercise_id,set_index,weight_kg,reps,rir,completed,pain,logged_at)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,true,$9,now())
+       ON CONFLICT (session_id, prescription_id, set_index)
+       DO UPDATE SET weight_kg = EXCLUDED.weight_kg, reps = EXCLUDED.reps, rir = EXCLUDED.rir,
+         pain = EXCLUDED.pain, completed = true, logged_at = now()`,
+      [uid('log'), sessionId, prescriptionId, exerciseId, setIndex, weightKg, reps, rir, pain],
+    );
+  });
   revalidatePath(`/workout/${sessionId}`);
   revalidatePath('/today');
   revalidatePath('/progress');
@@ -703,14 +787,24 @@ export async function deleteSetLogAction(formData: FormData): Promise<void> {
   const user = await getAuthUser();
   if (!user) redirect('/login');
   const logId = String(formData.get('logId') ?? '');
-  const row = await queryOne<{ id: string; session_id: string }>(
-    `SELECT sl.id, sl.session_id FROM set_logs sl JOIN workout_sessions s ON s.id = sl.session_id
-     WHERE sl.id = $1 AND s.athlete_id = $2 AND s.status = 'in_progress'`,
-    [logId, user.id],
-  );
-  if (!row) return;
-  await queryRun('DELETE FROM set_logs WHERE id = $1', [logId]);
-  revalidatePath(`/workout/${row.session_id}`);
+  if (!logId || logId.length > 100) return;
+  const rl = await rateLimitDb(`log-set:${user.id}`, 400, 5 * 60);
+  if (!rl.ok) return;
+  const sessionId = await withTx(async (client) => {
+    const row = await client.query<{ session_id: string }>(
+      `SELECT sl.session_id FROM set_logs sl
+       JOIN workout_sessions s ON s.id = sl.session_id
+       WHERE sl.id = $1 AND s.athlete_id = $2 AND s.status = 'in_progress'
+       FOR UPDATE OF s`,
+      [logId, user.id],
+    );
+    const found = row.rows[0];
+    if (!found) return null;
+    await client.query('DELETE FROM set_logs WHERE id = $1', [logId]);
+    return found.session_id;
+  });
+  if (!sessionId) return;
+  revalidatePath(`/workout/${sessionId}`);
   revalidatePath('/today');
   revalidatePath('/progress');
 }
@@ -718,64 +812,120 @@ export async function deleteSetLogAction(formData: FormData): Promise<void> {
 export async function finishSessionAction(formData: FormData): Promise<void> {
   const user = await getAuthUser();
   if (!user) redirect('/login');
+  const rl = await rateLimitDb(`session-finish:${user.id}`, 120, 60 * 60);
+  if (!rl.ok) redirect('/today');
   const sessionId = String(formData.get('sessionId') ?? '');
-  const noteRaw = String(formData.get('note') ?? '').trim().slice(0, 2000);
+  if (!sessionId || sessionId.length > 100) redirect('/today');
+  const noteRaw = cleanNote(formData.get('note'), 2000);
   const note = noteRaw || null;
-  const session = await queryOne<{ id: string; day_id: string | null; week: number | null; mesocycle_id: string | null }>(
-    "SELECT id, day_id, week, mesocycle_id FROM workout_sessions WHERE id = $1 AND athlete_id = $2 AND status = 'in_progress'",
-    [sessionId, user.id],
-  );
-  if (!session) return;
 
-  if (!session.day_id) {
-    const logged = await queryOne<{ n: number }>(
-      'SELECT COUNT(*)::int AS n FROM set_logs WHERE session_id = $1 AND completed',
-      [sessionId],
-    );
-    if (!logged || logged.n === 0) redirect(`/workout/${sessionId}`);
-  }
-
-  if (session.day_id && session.week !== null) {
-    const rxs = await query<{
-      id: string; rep_min: number; rep_max: number; rir_by_week: number[];
-      load_kg: number; step_kg: number;
+  const outcome = await withTx(async (client) => {
+    const sessionResult = await client.query<{
+      id: string; assignment_id: string | null; day_id: string | null;
+      week: number | null; mesocycle_id: string | null;
     }>(
-      'SELECT id, rep_min, rep_max, rir_by_week, load_kg, step_kg FROM prescriptions WHERE day_id = $1 ORDER BY order_index',
-      [session.day_id],
+      `SELECT id, assignment_id, day_id, week, mesocycle_id
+       FROM workout_sessions
+       WHERE id = $1 AND athlete_id = $2 AND status = 'in_progress'
+       FOR UPDATE`,
+      [sessionId, user.id],
     );
+    const session = sessionResult.rows[0];
+    if (!session) return 'noop';
 
-    for (const rx of rxs) {
-      const sets = await query<{ weight_kg: number; reps: number; rir: number; completed: boolean }>(
-        'SELECT weight_kg, reps, rir, completed FROM set_logs WHERE session_id = $1 AND prescription_id = $2 ORDER BY set_index',
-        [sessionId, rx.id],
+    if (!session.day_id) {
+      const logged = await client.query<{ n: number }>(
+        'SELECT COUNT(*)::int AS n FROM set_logs WHERE session_id = $1 AND completed',
+        [sessionId],
       );
-      if (sets.length === 0) continue;
-      const previous = await getLastSessionSetsForPrescription(rx.id, user.id);
-      const decision = computeProgression({
-        prescription: {
-          repMin: rx.rep_min,
-          repMax: rx.rep_max,
-          rirByWeek: rx.rir_by_week,
-          loadKg: rx.load_kg,
-          stepKg: rx.step_kg,
-        },
-        week: session.week,
-        sets: sets.map((x) => ({ weightKg: x.weight_kg, reps: x.reps, rir: x.rir, completed: x.completed })),
-        previousSets: previous.map((x) => ({
-          weightKg: x.weight_kg, reps: x.reps, rir: x.rir, completed: x.completed,
-        })),
-      });
-      if (decision.action === 'increase' || decision.action === 'reduce') {
-        await queryRun('UPDATE prescriptions SET load_kg = $1 WHERE id = $2', [
-          roundLoad(decision.nextLoadKg), rx.id,
-        ]);
+      if (!logged.rows[0] || logged.rows[0].n === 0) return 'empty';
+    }
+
+    if (session.day_id && session.week !== null) {
+      const rxs = await client.query<{
+        id: string; rep_min: number; rep_max: number; rir_by_week: number[];
+        load_kg: number; step_kg: number;
+      }>(
+        `SELECT p.id, p.rep_min, p.rep_max, p.rir_by_week,
+                COALESCE(pl.load_kg, p.load_kg) AS load_kg, p.step_kg
+         FROM prescriptions p
+         LEFT JOIN prescription_loads pl
+           ON pl.prescription_id = p.id AND pl.assignment_id = $2
+         WHERE p.day_id = $1
+         ORDER BY p.order_index`,
+        [session.day_id, session.assignment_id ?? ''],
+      );
+
+      for (const rx of rxs.rows) {
+        const sets = await client.query<{ weight_kg: number; reps: number; rir: number; completed: boolean }>(
+          `SELECT weight_kg, reps, rir, completed
+           FROM set_logs
+           WHERE session_id = $1 AND prescription_id = $2
+           ORDER BY set_index`,
+          [sessionId, rx.id],
+        );
+        if (sets.rows.length === 0) continue;
+
+        const previous = await client.query<{ weight_kg: number; reps: number; rir: number; completed: boolean }>(
+          `SELECT sl.weight_kg, sl.reps, sl.rir, sl.completed
+           FROM set_logs sl
+           JOIN workout_sessions s ON s.id = sl.session_id
+           WHERE sl.prescription_id = $1 AND s.athlete_id = $2
+             AND s.status = 'done' AND s.id <> $3
+             AND s.id = (
+               SELECT s2.id FROM workout_sessions s2
+               JOIN set_logs sl2 ON sl2.session_id = s2.id
+               WHERE sl2.prescription_id = $1 AND s2.athlete_id = $2
+                 AND s2.status = 'done' AND s2.id <> $3
+               ORDER BY s2.date DESC, s2.finished_at DESC NULLS LAST, s2.id DESC
+               LIMIT 1
+             )
+           ORDER BY sl.set_index`,
+          [rx.id, user.id, sessionId],
+        );
+
+        const decision = computeProgression({
+          prescription: {
+            repMin: rx.rep_min,
+            repMax: rx.rep_max,
+            rirByWeek: rx.rir_by_week,
+            loadKg: rx.load_kg,
+            stepKg: rx.step_kg,
+          },
+          week: session.week,
+          sets: sets.rows.map((x) => ({
+            weightKg: x.weight_kg, reps: x.reps, rir: x.rir, completed: x.completed,
+          })),
+          previousSets: previous.rows.map((x) => ({
+            weightKg: x.weight_kg, reps: x.reps, rir: x.rir, completed: x.completed,
+          })),
+        });
+
+        if (
+          session.assignment_id &&
+          (decision.action === 'increase' || decision.action === 'reduce')
+        ) {
+          const nextLoad = Math.max(0, Math.min(1000, roundLoad(decision.nextLoadKg)));
+          await client.query(
+            `INSERT INTO prescription_loads (assignment_id, prescription_id, load_kg, updated_at)
+             VALUES ($1, $2, $3, now())
+             ON CONFLICT (assignment_id, prescription_id)
+             DO UPDATE SET load_kg = EXCLUDED.load_kg, updated_at = now()`,
+            [session.assignment_id, rx.id, nextLoad],
+          );
+        }
       }
     }
-  }
 
-  await queryRun("UPDATE workout_sessions SET status = 'done', finished_at = now(), note = $1 WHERE id = $2", [
-    note, sessionId,
-  ]);
+    await client.query(
+      "UPDATE workout_sessions SET status = 'done', finished_at = now(), note = $1 WHERE id = $2",
+      [note, sessionId],
+    );
+    return 'done';
+  });
+
+  if (outcome === 'empty') redirect(`/workout/${sessionId}`);
+  if (outcome !== 'done') return;
   revalidatePath('/today');
   revalidatePath('/progress');
   revalidatePath('/coach');
@@ -786,8 +936,11 @@ export async function skipSessionAction(formData: FormData): Promise<void> {
   const user = await getAuthUser();
   if (!user) redirect('/login');
   const sessionId = String(formData.get('sessionId') ?? '');
+  if (!sessionId || sessionId.length > 100) return;
+  const rl = await rateLimitDb(`session-skip:${user.id}`, 120, 60 * 60);
+  if (!rl.ok) return;
   await queryRun(
-    "UPDATE workout_sessions SET status = 'skipped', finished_at = now() WHERE id = $1 AND athlete_id = $2 AND status <> 'done'",
+    "UPDATE workout_sessions SET status = 'skipped', finished_at = now() WHERE id = $1 AND athlete_id = $2 AND status IN ('planned','in_progress')",
     [sessionId, user.id],
   );
   revalidatePath('/today');
@@ -799,13 +952,11 @@ export async function updateLoadAction(formData: FormData): Promise<void> {
   if (!user) redirect('/login');
   const prescriptionId = String(formData.get('prescriptionId') ?? '');
   const newLoad = Number(formData.get('newLoadKg'));
-  if (!isFiniteIn(newLoad, 0, 1000)) return;
-  const row = await queryOne<{ id: string; role: string; assigned: boolean }>(
-    `SELECT p.id, mem.role,
-       EXISTS (
-         SELECT 1 FROM assignments a
-         WHERE a.mesocycle_id = m.id AND a.athlete_id = $2
-       ) AS assigned
+  if (!prescriptionId || prescriptionId.length > 100 || !isFiniteIn(newLoad, 0, 1000)) return;
+  const rl = await rateLimitDb(`plan-load:${user.id}`, 120, 60 * 60);
+  if (!rl.ok) return;
+  const row = await queryOne<{ id: string; role: string }>(
+    `SELECT p.id, mem.role
      FROM prescriptions p
      JOIN days d ON d.id = p.day_id
      JOIN mesocycles m ON m.id = d.mesocycle_id
@@ -813,7 +964,7 @@ export async function updateLoadAction(formData: FormData): Promise<void> {
      WHERE p.id = $1 AND mem.user_id = $2`,
     [prescriptionId, user.id],
   );
-  if (!row || (row.role !== 'coach' && !row.assigned)) return;
+  if (!row || row.role !== 'coach') return;
   await queryRun('UPDATE prescriptions SET load_kg = $1 WHERE id = $2', [roundLoad(newLoad), prescriptionId]);
   revalidatePath('/plan');
   revalidatePath('/today');

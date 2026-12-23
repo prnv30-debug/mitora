@@ -88,11 +88,11 @@ export function SetRow({
   }
 
   return (
+    <>
     <tr data-done={done}>
       <td>
         <span className="set-no">{String(setIndex + 1).padStart(2, '0')}</span>
         {pr && <span className="chip chip-volt" style={{ marginTop: 3, height: 14, fontSize: 7, padding: '0 4px' }}>PR</span>}
-        {err && <span className="sr-only" role="alert">{err}</span>}
       </td>
       <td>
         <span className="set-prev">
@@ -136,7 +136,8 @@ export function SetRow({
           type="number"
           inputMode="numeric"
           min={0}
-          max={10}
+          max={5}
+          step={1}
           value={rir}
           onChange={(e) => setRir(e.target.value)}
           disabled={done || disabled || saving}
@@ -162,5 +163,13 @@ export function SetRow({
         </button>
       </td>
     </tr>
+    {err && (
+      <tr>
+        <td colSpan={6} role="alert" style={{ paddingTop: 0, color: 'var(--danger)', fontSize: 10 }}>
+          {err}
+        </td>
+      </tr>
+    )}
+    </>
   );
 }

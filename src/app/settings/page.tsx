@@ -105,9 +105,10 @@ export default async function SettingsPage() {
           <span className="sec-meta">Immediate · permanent</span>
         </div>
         <p className="page-sub" style={{ marginTop: 14 }}>
-          Deleting your account removes your workspaces (and every athlete in
-          them), your own blocks, sessions, and set logs. Export first if you
-          want a copy.
+          Deleting your account removes your sign-in, memberships, assignments,
+          sessions, and any workspace you own (with its blocks and team data).
+          Blocks you created in other people&apos;s workspaces stay with them.
+          Export first if you want a copy.
         </p>
         <DeleteAccountForm email={user.email} />
       </section>
