@@ -223,6 +223,17 @@ try {
   const freeDone = (await db.query('SELECT status, note, finished_at FROM workout_sessions WHERE id = $1', [freeSessionId])).rows[0];
   ok('freeform session filed as done with note', freeDone?.status === 'done' && freeDone.note === 'Freeform session note' && !!freeDone.finished_at, JSON.stringify(freeDone));
 
+  const repeatFreeForm = await pageForm(A, `/workout/${freeSessionId}`, 'Repeat workout');
+  ok('filed freeform workout offers repeat workout', repeatFreeForm.idx >= 0 && repeatFreeForm.fields.some(([k, v]) => k === 'sessionId' && v === freeSessionId), `${repeatFreeForm.idx} ${JSON.stringify(repeatFreeForm.fields)}`);
+  r = await submit(A, `/workout/${freeSessionId}`, 'Repeat workout', {});
+  const repeatFreeId = /\/workout\/([^/?#"]+)/.exec(r.location)?.[1] ?? '';
+  const repeatFreeRow = (await db.query('SELECT status, day_id, athlete_id FROM workout_sessions WHERE id = $1', [repeatFreeId])).rows[0];
+  const repeatFreeExercises = (await db.query('SELECT exercise_id FROM session_exercises WHERE session_id = $1', [repeatFreeId])).rows;
+  ok('repeat workout starts a quick workout with copied exercises', r.status === 303 && !!repeatFreeId && repeatFreeId !== freeSessionId && repeatFreeRow?.status === 'in_progress' && repeatFreeRow.day_id === null && repeatFreeRow.athlete_id === idA && repeatFreeExercises.length === 1 && repeatFreeExercises[0].exercise_id === bench.id, `${r.status} ${r.location} ${JSON.stringify(repeatFreeRow)} ${JSON.stringify(repeatFreeExercises)}`);
+  r = await submit(A, `/workout/${repeatFreeId}`, 'Discard workout', {});
+  const repeatFreeGone = (await db.query('SELECT count(*)::int AS n FROM workout_sessions WHERE id = $1', [repeatFreeId])).rows[0].n;
+  ok('repeated quick workout can be discarded', repeatFreeGone === 0, `${r.status} ${r.location} count=${repeatFreeGone}`);
+
   r = await A.req('/progress');
   ok('progress includes freeform workout history', r.status === 200 && plainText(r.text).includes('1 workout on file') && plainText(r.text).includes('Barbell Bench Press') && plainText(r.text).includes('Quick workout'), `status ${r.status}`);
   r = await A.req(`/progress?exercise=${bench.id}`);
@@ -367,12 +378,39 @@ try {
   ok('athlete block view hides other member emails', !r.text.includes(EMAIL_A) && !r.text.includes(EMAIL_B), r.text.slice(0, 200));
   r = await C.req('/coach');
   ok('joined user keeps personal workspace access', r.status === 200 && decode(r.text).includes("Sec C's Training") && !r.text.includes(EMAIL_A) && !r.text.includes(EMAIL_B), `status ${r.status}`);
+  ok('coach page lists joined team in workspace switcher', r.text.includes(`/coach?workspace=${wsA}`), `href for ${wsA} missing`);
+  r = await C.req(`/coach?workspace=${wsA}`);
+  ok('workspace query opens joined team roster for athlete', r.status === 200 && plainText(r.text).includes("Sec A's Training") && plainText(r.text).includes('The team.') && !r.text.includes(EMAIL_A) && !r.text.includes(EMAIL_B), `status ${r.status} ${plainText(r.text).slice(0, 240)}`);
+  r = await C.req('/plan');
+  ok('default plan stays personal after joining a team', r.status === 200 && !r.text.includes(`/plan/${blockId}`) && r.text.includes(`/plan?workspace=${wsA}`), `status ${r.status}`);
+  r = await C.req(`/plan?workspace=${wsA}`);
+  ok('plan workspace query shows joined team block library', r.status === 200 && r.text.includes(`/plan/${blockId}`) && r.text.includes(`/plan/new?workspace=${wsA}`), `status ${r.status}`);
+  r = await C.req('/plan?workspace=ws_not-a-member');
+  ok('unknown workspace query falls back to personal plan', r.status === 200 && !r.text.includes(`/plan/${blockId}`), `status ${r.status}`);
 
   // C builds a block in their own personal workspace, then reuses that coach form to try assigning A's block
   const wsC = (await db.query('SELECT id FROM workspaces WHERE owner_id = $1 LIMIT 1', [idC])).rows[0].id;
   const builtC = await buildBlock(C, wsC, 'C Personal Plan', bench.id);
   const ownBlock = builtC.id;
   ok('joined user keeps personal plan separate', !!ownBlock && ownBlock !== blockId, `${builtC.r.status} ${JSON.stringify(ownBlock)} ${builtC.r.text.slice(0, 120)}`);
+
+  const wsACount = async () => (await db.query('SELECT count(*)::int AS n FROM mesocycles WHERE workspace_id = $1', [wsA])).rows[0].n;
+  const dupBefore = await wsACount();
+  const dupForm = await pageForm(A, `/plan/${blockId}`, 'Duplicate block');
+  ok('coach block page offers duplicate form', dupForm.idx >= 0 && dupForm.fields.some(([k, v]) => k === 'blockId' && v === blockId), `${dupForm.idx} ${JSON.stringify(dupForm.fields)}`);
+  r = await submit(A, `/plan/${blockId}`, 'Duplicate block', {});
+  const copyId = /\/plan\/(meso_[^/?#"]+)/.exec(r.location)?.[1] ?? '';
+  const copyRow = (await db.query('SELECT id, workspace_id, name, weeks FROM mesocycles WHERE id = $1', [copyId])).rows[0];
+  const copyDays = (await db.query('SELECT id, name FROM days WHERE mesocycle_id = $1', [copyId])).rows;
+  const copyRx = (await db.query('SELECT exercise_id, sets, rep_min, rep_max, rir_by_week, load_kg, step_kg, rest_sec FROM prescriptions p JOIN days d ON d.id = p.day_id WHERE d.mesocycle_id = $1', [copyId])).rows[0];
+  const srcRx = (await db.query('SELECT exercise_id, sets, rep_min, rep_max, rir_by_week, load_kg, step_kg, rest_sec FROM prescriptions p JOIN days d ON d.id = p.day_id WHERE d.mesocycle_id = $1', [blockId])).rows[0];
+  ok('coach duplicates block into the same workspace', r.status === 303 && !!copyId && copyId !== blockId && copyRow?.workspace_id === wsA && copyRow?.name === 'Sec Plan (copy)' && Number(copyRow?.weeks) === 3, `${r.status} ${r.location} ${JSON.stringify(copyRow)}`);
+  ok('duplicate copies days and prescriptions', copyDays.length === 1 && copyDays[0]?.name === 'Push' && !!copyRx && copyRx.exercise_id === bench.id && Number(copyRx.sets) === 3 && Number(copyRx.load_kg) === 40 && Number(copyRx.step_kg) === 2.5 && Number(copyRx.rest_sec) === 150 && JSON.stringify(copyRx.rir_by_week) === JSON.stringify(srcRx?.rir_by_week), `${JSON.stringify(copyDays)} ${JSON.stringify(copyRx)}`);
+  const dupFd = new FormData();
+  for (const [k, v] of dupForm.fields) dupFd.append(k, v);
+  r = await C.req(`/plan/${ownBlock}`, { method: 'POST', body: dupFd, headers: { Accept: 'text/x-component', Origin: BASE } });
+  const dupAfter = await wsACount();
+  ok('athlete forged duplicate is rejected', dupAfter === dupBefore + 1, `${r.status} ${r.location} before=${dupBefore} after=${dupAfter}`);
   const ownPlanForm = await pageForm(C, `/plan/${ownBlock}`, 'name="mesocycleId"');
   ok('C has their own coach assign form for action reuse test', ownPlanForm.idx >= 0 && ownPlanForm.fields.length > 0);
   const fdAssign = new FormData();
@@ -486,6 +524,30 @@ try {
   ok('finish stores a progression override for the athlete assignment', Number(loadC?.load_kg) === 42.5 && Number(baseBeforeA?.load_kg) === 40, `${JSON.stringify(loadC)} base=${JSON.stringify(baseBeforeA)}`);
   r = await C.req(`/workout/${sessionId}`);
   ok('planned workout renders the assignment-specific load', r.status === 200 && plainText(r.text).includes('Load 42.5 kg'), plainText(r.text).slice(0, 500));
+  const repeatPlanForm = await pageForm(C, `/workout/${sessionId}`, 'Repeat workout');
+  ok('filed planned session offers repeat workout', repeatPlanForm.idx >= 0 && repeatPlanForm.fields.some(([k, v]) => k === 'sessionId' && v === sessionId), `${repeatPlanForm.idx} ${JSON.stringify(repeatPlanForm.fields)}`);
+  r = await submit(C, `/workout/${sessionId}`, 'Repeat workout', {});
+  const repeatPlanId = /\/workout\/([^/?#"]+)/.exec(r.location)?.[1] ?? '';
+  const repeatPlanRow = (await db.query('SELECT status, day_id, athlete_id FROM workout_sessions WHERE id = $1', [repeatPlanId])).rows[0];
+  const repeatPlanExercises = (await db.query('SELECT exercise_id FROM session_exercises WHERE session_id = $1', [repeatPlanId])).rows;
+  ok('repeating a planned session starts a quick workout with its movements', r.status === 303 && !!repeatPlanId && repeatPlanId !== sessionId && repeatPlanRow?.status === 'in_progress' && repeatPlanRow.day_id === null && repeatPlanRow.athlete_id === idC && repeatPlanExercises.length === 1 && repeatPlanExercises[0].exercise_id === rx.exercise_id, `${r.status} ${r.location} ${JSON.stringify(repeatPlanRow)} ${JSON.stringify(repeatPlanExercises)}`);
+  r = await submit(C, `/workout/${repeatPlanId}`, 'Discard workout', {});
+  const repeatPlanGone = (await db.query('SELECT count(*)::int AS n FROM workout_sessions WHERE id = $1', [repeatPlanId])).rows[0].n;
+  ok('repeated planned quick workout can be discarded', repeatPlanGone === 0, `${r.status} ${r.location} count=${repeatPlanGone}`);
+
+  r = await A.req(`/coach/${idC}?workspace=${wsA}`);
+  ok('coach views athlete detail with workspace-scoped block and adherence', r.status === 200 && r.text.includes(EMAIL_C) && plainText(r.text).includes('Sec C') && plainText(r.text).includes('Sec Plan') && plainText(r.text).includes('Week 1 of 3') && plainText(r.text).includes('Recent sessions') && plainText(r.text).includes('Done'), `status ${r.status} ${plainText(r.text).slice(0, 400)}`);
+  ok('coach athlete detail hides session notes', !r.text.includes('first-note-'), 'session note leaked');
+  r = await A.req(`/coach?workspace=${wsA}`);
+  ok('coach roster links to athlete detail', r.status === 200 && r.text.includes(`/coach/${idC}?workspace=${wsA}`), `status ${r.status}`);
+  r = await B.req(`/coach/${idC}`);
+  ok('non-member cannot view coach athlete detail', r.status === 404, `status ${r.status}`);
+  r = await A.req(`/coach/${idB}`);
+  ok('coach cannot view athlete outside their workspace', r.status === 404, `status ${r.status}`);
+  r = await C.req(`/coach/${idA}`);
+  ok('athlete cannot use the coach athlete detail route', r.status === 404, `status ${r.status}`);
+  r = await A.req(`/coach/${idC}?workspace=ws_not-shared`);
+  ok('coach athlete detail rejects unrelated workspace query', r.status === 404, `status ${r.status}`);
   r = await C.req('/today');
   ok('today marks a completed week and hides another planned start', r.status === 200 && plainText(r.text).includes('Week 1 complete') && !formsOf(r.text).some((f) => f.includes(`name="assignmentId" value="${asgn.id}"`)), plainText(r.text).slice(0, 300));
 

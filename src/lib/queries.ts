@@ -27,6 +27,24 @@ export async function getExercises() {
   return getBuiltinExercises();
 }
 
+export async function getSharedCoachWorkspace(
+  viewerId: string,
+  athleteId: string,
+  workspaceId = '',
+): Promise<WorkspaceRow | null> {
+  return queryOne<WorkspaceRow>(
+    `SELECT w.id, w.name, w.invite_code, viewer.role
+     FROM memberships viewer
+     JOIN workspaces w ON w.id = viewer.workspace_id
+     JOIN memberships athlete ON athlete.workspace_id = w.id AND athlete.user_id = $2
+     WHERE viewer.user_id = $1 AND viewer.role = 'coach'
+       AND ($3 = '' OR w.id = $3)
+     ORDER BY (athlete.role = 'coach') DESC, w.id
+     LIMIT 1`,
+    [viewerId, athleteId, workspaceId],
+  );
+}
+
 export type MemberRow = { id: string; name: string; email: string; role: string; joined_at: string };
 
 export async function getWorkspaceMembers(workspaceId: string): Promise<MemberRow[]> {
@@ -172,6 +190,28 @@ export async function getRecentSessions(userId: string, limit = 20): Promise<Ses
      ORDER BY s.date DESC, s.started_at DESC NULLS LAST
      LIMIT $2`,
     [userId, limit],
+  );
+}
+
+export type CoachSessionRow = {
+  id: string; date: string; status: string; day_name: string; mesocycle_name: string;
+};
+
+export async function getWorkspaceSessionsForAthlete(
+  athleteId: string,
+  workspaceId: string,
+  limit = 8,
+): Promise<CoachSessionRow[]> {
+  return query<CoachSessionRow>(
+    `SELECT s.id, s.date, s.status, COALESCE(d.name, 'Workout') AS day_name, m.name AS mesocycle_name
+     FROM workout_sessions s
+     JOIN assignments a ON a.id = s.assignment_id
+     JOIN mesocycles m ON m.id = a.mesocycle_id
+     LEFT JOIN days d ON d.id = s.day_id
+     WHERE s.athlete_id = $1 AND m.workspace_id = $2
+     ORDER BY s.date DESC, s.started_at DESC NULLS LAST, s.id DESC
+     LIMIT $3`,
+    [athleteId, workspaceId, limit],
   );
 }
 

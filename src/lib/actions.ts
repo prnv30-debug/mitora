@@ -330,7 +330,7 @@ export async function createWorkspaceAction(_prev: ActionState, formData: FormDa
     ]);
   });
   revalidatePath('/', 'layout');
-  redirect('/coach');
+  redirect(`/coach?workspace=${encodeURIComponent(wsId)}`);
 }
 
 export async function joinWorkspaceAction(_prev: ActionState, formData: FormData): Promise<ActionState> {
@@ -468,6 +468,86 @@ export async function createMesocycleAction(_prev: ActionState, formData: FormDa
   redirect(`/plan/${mesoId}`);
 }
 
+export async function duplicateMesocycleAction(formData: FormData): Promise<void> {
+  const user = await getAuthUser();
+  if (!user) redirect('/login');
+  const sourceId = String(formData.get('blockId') ?? '');
+  if (!sourceId || sourceId.length > 100) redirect('/plan');
+  const rl = await rateLimitDb(`meso-create:${user.id}`, 30, 60 * 60);
+  if (!rl.ok) redirect('/plan');
+
+  const newId = await withTx(async (client) => {
+    const mesoResult = await client.query<{
+      id: string; workspace_id: string; name: string; weeks: number; goal: string;
+    }>(
+      `SELECT m.id, m.workspace_id, m.name, m.weeks, m.goal
+       FROM mesocycles m
+       JOIN memberships mem ON mem.workspace_id = m.workspace_id
+       WHERE m.id = $1 AND mem.user_id = $2 AND mem.role = 'coach'
+       FOR SHARE OF m`,
+      [sourceId, user.id],
+    );
+    const source = mesoResult.rows[0];
+    if (!source) return null;
+
+    const [daysResult, rxResult] = await Promise.all([
+      client.query<{ id: string; name: string; order_index: number }>(
+        'SELECT id, name, order_index FROM days WHERE mesocycle_id = $1 ORDER BY order_index',
+        [source.id],
+      ),
+      client.query<{
+        day_id: string; exercise_id: string; order_index: number; sets: number;
+        rep_min: number; rep_max: number; rir_by_week: number[];
+        load_kg: number; step_kg: number; rest_sec: number; notes: string | null;
+      }>(
+        `SELECT p.day_id, p.exercise_id, p.order_index, p.sets, p.rep_min, p.rep_max,
+                p.rir_by_week, p.load_kg, p.step_kg, p.rest_sec, p.notes
+         FROM prescriptions p
+         JOIN days d ON d.id = p.day_id
+         WHERE d.mesocycle_id = $1
+         ORDER BY d.order_index, p.order_index`,
+        [source.id],
+      ),
+    ]);
+
+    const importedId = uid('meso');
+    const copySuffix = ' (copy)';
+    const name = `${source.name.slice(0, 120 - copySuffix.length)}${copySuffix}`;
+    await client.query(
+      'INSERT INTO mesocycles (id,workspace_id,name,weeks,goal,created_by) VALUES ($1,$2,$3,$4,$5,$6)',
+      [importedId, source.workspace_id, name, source.weeks, source.goal, user.id],
+    );
+
+    const dayMap = new Map<string, string>();
+    for (const day of daysResult.rows) {
+      const dayId = uid('day');
+      dayMap.set(day.id, dayId);
+      await client.query('INSERT INTO days (id,mesocycle_id,name,order_index) VALUES ($1,$2,$3,$4)', [
+        dayId, importedId, day.name, day.order_index,
+      ]);
+    }
+    for (const rx of rxResult.rows) {
+      const dayId = dayMap.get(rx.day_id);
+      if (!dayId) continue;
+      await client.query(
+        `INSERT INTO prescriptions
+           (id,day_id,exercise_id,order_index,sets,rep_min,rep_max,rir_by_week,load_kg,step_kg,rest_sec,notes)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)`,
+        [
+          uid('rx'), dayId, rx.exercise_id, rx.order_index, rx.sets, rx.rep_min, rx.rep_max,
+          JSON.stringify(rx.rir_by_week), rx.load_kg, rx.step_kg, rx.rest_sec, rx.notes,
+        ],
+      );
+    }
+    return importedId;
+  });
+
+  if (!newId) redirect('/plan');
+  revalidatePath('/plan');
+  revalidatePath('/coach');
+  redirect(`/plan/${newId}`);
+}
+
 export async function assignMesocycleAction(_prev: ActionState, formData: FormData): Promise<ActionState> {
   const user = await getAuthUser();
   if (!user) redirect('/login');
@@ -539,6 +619,71 @@ export async function startWorkoutAction(): Promise<void> {
     return id;
   });
   revalidatePath('/today');
+  redirect(`/workout/${sessionId}`);
+}
+
+export async function repeatWorkoutAction(formData: FormData): Promise<void> {
+  const user = await getAuthUser();
+  if (!user) redirect('/login');
+  const sourceId = String(formData.get('sessionId') ?? '');
+  if (!sourceId || sourceId.length > 100) redirect('/today');
+  const rl = await rateLimitDb(`workout-start:${user.id}`, 60, 60 * 60);
+  if (!rl.ok) redirect('/today');
+
+  const sessionId = await withTx(async (client) => {
+    await client.query('SELECT pg_advisory_xact_lock(hashtextextended($1, 0))', [`live:${user.id}`]);
+    const source = await client.query<{ id: string }>(
+      `SELECT id FROM workout_sessions
+       WHERE id = $1 AND athlete_id = $2 AND status IN ('done','skipped')
+       FOR SHARE`,
+      [sourceId, user.id],
+    );
+    if (!source.rows[0]) return null;
+
+    const existing = await client.query<{ id: string }>(
+      `SELECT id FROM workout_sessions
+       WHERE athlete_id = $1 AND status = 'in_progress'
+       ORDER BY started_at DESC NULLS LAST, id DESC LIMIT 1`,
+      [user.id],
+    );
+    if (existing.rows[0]) return existing.rows[0].id;
+
+    const exerciseRows = await client.query<{ exercise_id: string }>(
+      `SELECT exercise_id, MIN(ord) AS ord FROM (
+         SELECT se.exercise_id, se.order_index AS ord
+         FROM session_exercises se WHERE se.session_id = $1
+         UNION ALL
+         SELECT sl.exercise_id, 1000 + sl.set_index AS ord
+         FROM set_logs sl WHERE sl.session_id = $1
+         UNION ALL
+         SELECT p.exercise_id, 2000 + p.order_index AS ord
+         FROM workout_sessions s
+         JOIN prescriptions p ON p.day_id = s.day_id
+         WHERE s.id = $1
+       ) source_exercises
+       GROUP BY exercise_id
+       ORDER BY MIN(ord), exercise_id`,
+      [sourceId],
+    );
+
+    const id = uid('ses');
+    await client.query(
+      `INSERT INTO workout_sessions (id,athlete_id,date,status,started_at)
+       VALUES ($1,$2,$3,'in_progress',now())`,
+      [id, user.id, todayDate()],
+    );
+    for (let i = 0; i < exerciseRows.rows.length; i++) {
+      await client.query(
+        'INSERT INTO session_exercises (id,session_id,exercise_id,order_index) VALUES ($1,$2,$3,$4)',
+        [uid('sex'), id, exerciseRows.rows[i]!.exercise_id, i],
+      );
+    }
+    return id;
+  });
+
+  if (!sessionId) redirect('/today');
+  revalidatePath('/today');
+  revalidatePath('/progress');
   redirect(`/workout/${sessionId}`);
 }
 

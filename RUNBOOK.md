@@ -77,7 +77,7 @@ npm test                              # progression unit tests
 npm run build                         # required before email E2E
 npm run test:email                    # 45 email-auth checks; starts its own server + mock Resend endpoint
 # with a local production server running on :3000:
-BASE=http://127.0.0.1:3000 npm run test:security   # 123 access-control/rate-limit/API checks
+BASE=http://127.0.0.1:3000 npm run test:security   # 145 access-control/rate-limit/API checks
 BASE=http://127.0.0.1:3000 npm run test:csp        # 54 header/CSP/hydration checks (including auth pages)
 ```
 

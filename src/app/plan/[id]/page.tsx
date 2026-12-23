@@ -6,6 +6,7 @@ import { getMesocycle, getDays, getPrescriptionsForMeso, getWorkspacesForUser, g
 import { getMesocycleVolume } from '@/lib/program';
 import { fmtKg, muscleLabel } from '@/lib/format';
 import { AssignForm } from './assign-form';
+import { duplicateMesocycleAction } from '@/lib/actions';
 
 const MEV = 8;
 const MRV = 22;
@@ -45,7 +46,7 @@ export default async function MesocyclePage({ params }: { params: Promise<{ id: 
   return (
     <AppShell active="/plan">
       <div className="topline">
-        <Link href="/plan">← Plan</Link>
+        <Link href={`/plan?workspace=${encodeURIComponent(ws.id)}`}>← Plan</Link>
         <span>{String(meso.goal)} · {Number(meso.weeks)} weeks · {activeCount} active</span>
       </div>
 
@@ -64,6 +65,12 @@ export default async function MesocyclePage({ params }: { params: Promise<{ id: 
             {rirPlan.join(' → ') || '—'}
             <span className="dim" style={{ fontSize: 11 }}> + DL</span>
           </span>
+          {ws.role === 'coach' && (
+            <form action={duplicateMesocycleAction}>
+              <input type="hidden" name="blockId" value={id} />
+              <button type="submit" className="btn btn-sm">Duplicate block</button>
+            </form>
+          )}
         </div>
       </div>
 

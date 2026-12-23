@@ -4,11 +4,19 @@ import { getWorkspacesForUser, getAssignmentsForWorkspace, getWorkspaceMembers, 
 import { fmtDate, initials } from '@/lib/format';
 import { WorkspaceForms } from './workspace-forms';
 import { InviteCopy } from './invite-copy';
+import Link from 'next/link';
+import { WorkspaceSwitcher } from '@/components/workspace-switcher';
 
-export default async function CoachPage() {
+export default async function CoachPage({
+  searchParams,
+}: {
+  searchParams: Promise<{ workspace?: string | string[] }>;
+}) {
   const user = await requireUser();
+  const { workspace: requestedWorkspace } = await searchParams;
+  const workspaceId = Array.isArray(requestedWorkspace) ? requestedWorkspace[0] : requestedWorkspace;
   const workspaces = await getWorkspacesForUser(user.id);
-  const ws = workspaces[0];
+  const ws = workspaces.find((w) => w.id === workspaceId) ?? workspaces[0];
 
   if (!ws) {
     return (
@@ -45,6 +53,8 @@ export default async function CoachPage() {
         <span>Coach · {ws.name}</span>
         <span>Role: {ws.role}</span>
       </div>
+
+      <WorkspaceSwitcher workspaces={workspaces} currentId={ws.id} basePath="/coach" />
 
       <div className="page-head">
         <div>
@@ -110,7 +120,16 @@ export default async function CoachPage() {
                   <td>
                     <div className="row" style={{ gap: 10 }}>
                       <span className="avatar" aria-hidden="true">{initials(m.name)}</span>
-                      <span className="cell-title">{m.name}</span>
+                      {ws.role === 'coach' ? (
+                        <Link
+                          href={`/coach/${encodeURIComponent(m.id)}?workspace=${encodeURIComponent(ws.id)}`}
+                          className="cell-title link"
+                        >
+                          {m.name}
+                        </Link>
+                      ) : (
+                        <span className="cell-title">{m.name}</span>
+                      )}
                     </div>
                   </td>
                   <td>
