@@ -4,12 +4,20 @@ import { requireUser } from '@/lib/auth';
 import { getWorkspacesForUser, getExercises } from '@/lib/queries';
 import { ensureBuiltinExercises } from '@/lib/seed';
 import { BuilderForm } from './builder-form';
+import { WorkspaceSwitcher } from '@/components/workspace-switcher';
 
-export default async function NewMesocyclePage() {
+export default async function NewMesocyclePage({
+  searchParams,
+}: {
+  searchParams: Promise<{ workspace?: string | string[] }>;
+}) {
   const user = await requireUser();
   await ensureBuiltinExercises();
+  const { workspace: requestedWorkspace } = await searchParams;
+  const workspaceId = Array.isArray(requestedWorkspace) ? requestedWorkspace[0] : requestedWorkspace;
   const workspaces = await getWorkspacesForUser(user.id);
-  const ws = workspaces.find((w) => w.role === 'coach');
+  const coachWorkspaces = workspaces.filter((w) => w.role === 'coach');
+  const ws = coachWorkspaces.find((w) => w.id === workspaceId) ?? coachWorkspaces[0];
   if (!ws) {
     return (
       <AppShell active="/plan">
@@ -36,6 +44,8 @@ export default async function NewMesocyclePage() {
         <span>Plan · New block</span>
         <span>RIR 3 → 2 → 1 → deload</span>
       </div>
+
+      <WorkspaceSwitcher workspaces={coachWorkspaces} currentId={ws.id} basePath="/plan/new" />
 
       <div className="page-head">
         <div>

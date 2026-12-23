@@ -12,7 +12,7 @@ import {
   getExercises,
   type SetLogRow,
 } from '@/lib/queries';
-import { finishSessionAction } from '@/lib/actions';
+import { finishSessionAction, repeatWorkoutAction } from '@/lib/actions';
 import { fmtKg, fmtDate } from '@/lib/format';
 import { computeProgression, roundLoad } from '@/lib/engine/progression';
 import { SetRow } from './logger';
@@ -166,6 +166,10 @@ export default async function WorkoutPage({ params }: { params: Promise<{ sessio
               {isDone ? 'Filed' : 'Skipped'} · <LiveSetCount initial={doneSets} /> · <LiveVolume initial={totalVolume} /> volume
             </div>
             <div className="row" style={{ flexWrap: 'wrap' }}>
+              <form action={repeatWorkoutAction}>
+                <input type="hidden" name="sessionId" value={session.id} />
+                <button type="submit" className="btn">Repeat workout</button>
+              </form>
               <Link href="/progress" className="btn">View progress</Link>
               <Link href="/today" className="btn btn-primary">Back to today</Link>
             </div>
@@ -382,7 +386,13 @@ export default async function WorkoutPage({ params }: { params: Promise<{ sessio
             <button type="submit" className="btn btn-primary">Finish session</button>
           </form>
         ) : (
-          <Link href="/today" className="btn btn-primary">Back to today</Link>
+          <div className="row" style={{ flexWrap: 'wrap' }}>
+            <form action={repeatWorkoutAction}>
+              <input type="hidden" name="sessionId" value={session.id} />
+              <button type="submit" className="btn">Repeat workout</button>
+            </form>
+            <Link href="/today" className="btn btn-primary">Back to today</Link>
+          </div>
         )}
       </div>
     </AppShell>
