@@ -689,8 +689,88 @@ try {
   ok('export rate limited after 10 requests', exportStatuses.slice(0, 10).every((s) => s === 200) && exportStatuses[10] === 429, exportStatuses.join(','));
   ok('export 429 sets Retry-After', !!lastExport?.headers.get('retry-after'));
 
+  // --- Signed-in password change ---
+  const CHANGE_PASS = 'mitora-secure-test-9x-next';
+  r = await C.req('/settings');
+  ok('settings shows signed-in password change form', r.status === 200 && r.text.includes('name="currentPassword"') && r.text.includes('id="new-password"') && r.text.includes('name="confirm"') && plainText(r.text).includes('Update password'), `status ${r.status}`);
+
+  const cAuthBefore = (await db.query('SELECT password_hash FROM users WHERE id = $1', [idC])).rows[0];
+  const cCookieBefore = C.cookies.get('mitora_session') ?? '';
+  const resetTokenBeforeChange = `sec-reset-before-change-${RUN}-token`;
+  await db.query(
+    `INSERT INTO auth_tokens (id,user_id,purpose,token_hash,expires_at)
+     VALUES ($1,$2,'reset',$3, now() + interval '1 hour')`,
+    [`tok_sec_before_${RUN}`, idC, createHash('sha256').update(resetTokenBeforeChange).digest('hex')],
+  );
+  const C2 = new Client('10.99.0.6');
+  r = await submit(C2, '/login', 0, { email: EMAIL_C, password: PASS });
+  ok('second athlete session logs in before password change', r.status === 303 && r.location.includes('/today'), `${r.status} ${r.location}`);
+
+  r = await submit(C, '/settings', 'name="currentPassword"', {
+    currentPassword: 'wrong-current-pass',
+    password: CHANGE_PASS,
+    confirm: CHANGE_PASS,
+  });
+  const cAuthAfterWrong = (await db.query('SELECT password_hash FROM users WHERE id = $1', [idC])).rows[0];
+  ok('password change rejects wrong current password', r.text.includes('Current password is incorrect.') && cAuthAfterWrong?.password_hash === cAuthBefore?.password_hash, `${r.status} ${r.text.slice(0, 240)}`);
+
+  r = await submit(C, '/settings', 'name="currentPassword"', {
+    currentPassword: PASS,
+    password: 'short',
+    confirm: 'short',
+  });
+  ok('password change enforces password policy', r.text.includes('Password must be at least 10 characters.'), `${r.status} ${r.text.slice(0, 240)}`);
+
+  r = await submit(C, '/settings', 'name="currentPassword"', {
+    currentPassword: PASS,
+    password: CHANGE_PASS,
+    confirm: `${CHANGE_PASS}-different`,
+  });
+  ok('password change rejects mismatched confirmation', r.text.includes('New passwords do not match.'), `${r.status} ${r.text.slice(0, 240)}`);
+
+  r = await submit(C, '/settings', 'name="currentPassword"', {
+    currentPassword: PASS,
+    password: PASS,
+    confirm: PASS,
+  });
+  ok('password change rejects reusing the current password', r.text.includes('New password must be different from your current password.'), `${r.status} ${r.text.slice(0, 240)}`);
+
+  r = await submit(C, '/settings', 'name="currentPassword"', {
+    currentPassword: PASS,
+    password: CHANGE_PASS,
+    confirm: CHANGE_PASS,
+  });
+  const cAuthAfter = (await db.query('SELECT password_hash FROM users WHERE id = $1', [idC])).rows[0];
+  const cSessionsAfter = (await db.query('SELECT count(*)::int AS n FROM sessions_auth WHERE user_id = $1', [idC])).rows[0]?.n;
+  const cTokensAfter = (await db.query('SELECT count(*)::int AS n FROM auth_tokens WHERE user_id = $1', [idC])).rows[0]?.n;
+  const cCookieAfter = C.cookies.get('mitora_session') ?? '';
+  ok('signed-in password change updates hash and rotates the current session', r.status === 200 && (r.text.includes('"ok":true') || r.text.includes('Password updated.')) && cAuthAfter?.password_hash !== cAuthBefore?.password_hash && !!cCookieAfter && cCookieAfter !== cCookieBefore && cSessionsAfter === 1 && cTokensAfter === 0, `${r.status} ${r.text.slice(0, 220)} hashChanged=${cAuthAfter?.password_hash !== cAuthBefore?.password_hash} cookieRotated=${cCookieAfter !== cCookieBefore} sessions=${cSessionsAfter} tokens=${cTokensAfter}`);
+
+  r = await C.req('/settings');
+  ok('password change keeps the current browser signed in', r.status === 200 && r.text.includes(EMAIL_C), `${r.status} ${r.location}`);
+
+  const oldC = new Client('10.99.0.10');
+  oldC.cookies.set('mitora_session', cCookieBefore);
+  r = await oldC.req('/settings');
+  ok('old password session token is rejected after rotation', r.status >= 300 && r.status < 400 && r.location.includes('/login'), `${r.status} ${r.location}`);
+
+  r = await C2.req('/settings');
+  ok('password change revokes other signed-in sessions', r.status >= 300 && r.status < 400 && r.location.includes('/login'), `${r.status} ${r.location}`);
+
+  r = await submit(new Client('10.99.0.11'), `/reset-password?token=${resetTokenBeforeChange}`, 'name="token"', {
+    password: 'mitora-reset-after-pass-9x',
+    confirm: 'mitora-reset-after-pass-9x',
+  });
+  ok('password change invalidates outstanding reset links', r.status === 200 && r.text.includes('This password reset link is invalid or has expired.'), `${r.status} ${r.text.slice(0, 220)}`);
+
+  const loginAfterChange = new Client('10.99.0.9');
+  r = await submit(loginAfterChange, '/login', 0, { email: EMAIL_C, password: PASS });
+  ok('old password fails after signed-in password change', r.status === 200 && r.text.includes('Invalid email or password.'), `${r.status} ${r.text.slice(0, 220)}`);
+  r = await submit(loginAfterChange, '/login', 0, { email: EMAIL_C, password: CHANGE_PASS });
+  ok('new password logs in after signed-in password change', r.status === 303 && r.location.includes('/today'), `${r.status} ${r.location}`);
+
   // --- Delete account requires matching email and password ---
-  const delPick = (f) => f.includes('name="confirm"');
+  const delPick = (f) => f.includes('Delete my account');
   r = await submit(B, '/settings', delPick, { confirm: EMAIL_B, password: 'wrong-password-xx' });
   ok('delete account rejects wrong password', r.text.includes('Password is incorrect.'), r.text.slice(0, 250));
   r = await submit(B, '/settings', delPick, { confirm: 'wrong@example.test', password: PASS });
