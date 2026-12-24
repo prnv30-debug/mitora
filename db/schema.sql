@@ -7,6 +7,11 @@ CREATE TABLE IF NOT EXISTS users (
 );
 ALTER TABLE users ADD COLUMN IF NOT EXISTS email_verified_at timestamptz;
 ALTER TABLE users ADD COLUMN IF NOT EXISTS email_verification_required boolean NOT NULL DEFAULT false;
+ALTER TABLE users ADD COLUMN IF NOT EXISTS totp_secret text;
+ALTER TABLE users ADD COLUMN IF NOT EXISTS totp_pending_secret text;
+ALTER TABLE users ADD COLUMN IF NOT EXISTS totp_pending_expires_at timestamptz;
+ALTER TABLE users ADD COLUMN IF NOT EXISTS totp_enabled_at timestamptz;
+ALTER TABLE users ADD COLUMN IF NOT EXISTS totp_last_used_step bigint;
 
 CREATE TABLE IF NOT EXISTS sessions_auth (
   id text PRIMARY KEY,
@@ -15,8 +20,12 @@ CREATE TABLE IF NOT EXISTS sessions_auth (
   created_at timestamptz NOT NULL DEFAULT now()
 );
 ALTER TABLE sessions_auth ADD COLUMN IF NOT EXISTS token_hash text;
+ALTER TABLE sessions_auth ADD COLUMN IF NOT EXISTS user_agent text;
+ALTER TABLE sessions_auth ADD COLUMN IF NOT EXISTS last_seen_at timestamptz;
 CREATE UNIQUE INDEX IF NOT EXISTS idx_sessions_auth_token_hash
   ON sessions_auth(token_hash) WHERE token_hash IS NOT NULL;
+CREATE INDEX IF NOT EXISTS idx_sessions_auth_user_active
+  ON sessions_auth(user_id, last_seen_at DESC);
 
 CREATE TABLE IF NOT EXISTS auth_tokens (
   id text PRIMARY KEY,
@@ -28,6 +37,28 @@ CREATE TABLE IF NOT EXISTS auth_tokens (
 );
 CREATE INDEX IF NOT EXISTS idx_auth_tokens_user ON auth_tokens(user_id, purpose);
 CREATE INDEX IF NOT EXISTS idx_auth_tokens_expires ON auth_tokens(expires_at);
+
+CREATE TABLE IF NOT EXISTS recovery_codes (
+  id text PRIMARY KEY,
+  user_id text NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  code_hash text NOT NULL,
+  used_at timestamptz,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  UNIQUE (user_id, code_hash)
+);
+CREATE INDEX IF NOT EXISTS idx_recovery_codes_unused
+  ON recovery_codes(user_id) WHERE used_at IS NULL;
+
+CREATE TABLE IF NOT EXISTS two_factor_challenges (
+  id text PRIMARY KEY,
+  user_id text NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  token_hash text NOT NULL UNIQUE,
+  attempts integer NOT NULL DEFAULT 0,
+  expires_at timestamptz NOT NULL,
+  created_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS idx_two_factor_challenges_user ON two_factor_challenges(user_id);
+CREATE INDEX IF NOT EXISTS idx_two_factor_challenges_expires ON two_factor_challenges(expires_at);
 
 CREATE TABLE IF NOT EXISTS workspaces (
   id text PRIMARY KEY,

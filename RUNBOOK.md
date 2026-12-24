@@ -68,16 +68,16 @@ SELECT count(*) FROM workspaces;
 SELECT count(*) FROM rate_limits;
 ```
 
-Local test suites clean up their own `sec-e2e-%` / `email-e2e-%` users, owned workspaces, auth tokens, and local rate-limit rows. Destructive test scripts refuse any non-local `BASE` or database host.
+Local test suites clean up their own `sec-e2e-%` / `email-e2e-%` users, owned workspaces, auth tokens, 2FA/challenges, and local rate-limit rows. Destructive test scripts refuse any non-local `BASE` or database host.
 
 ## Tests
 
 ```bash
-npm test                              # progression unit tests
+npm test                              # progression, TOTP and device-session unit tests (16)
 npm run build                         # required before email E2E
 npm run test:email                    # 49 email-auth checks; starts its own server + mock Resend endpoint
 # with a local production server running on :3000:
-BASE=http://127.0.0.1:3000 npm run test:security   # 177 access-control/rate-limit/API checks
+BASE=http://127.0.0.1:3000 npm run test:security   # 215 access-control/rate-limit/2FA/session/API checks
 BASE=http://127.0.0.1:3000 npm run test:csp        # 54 header/CSP/hydration checks (including auth pages)
 ```
 
@@ -101,13 +101,29 @@ Reset links expire after 30 minutes, verification links after 24 hours; both are
 
 Signed-in password changes are available from Settings even when email delivery is not configured. They require the current password, reject reusing it, are limited to 10 attempts per hour per account, delete every session and outstanding reset/verification token, and issue a fresh session cookie to the current browser.
 
+TOTP two-factor authentication is available from Settings → Two-factor authentication with any authenticator app; it needs no external service or env vars. Recovery codes are shown once at enrollment and stored hashed. If a user loses both their authenticator and recovery codes, an operator can reset 2FA for that account (after identity verification) with:
+
+```sql
+UPDATE users
+SET totp_secret = NULL, totp_enabled_at = NULL, totp_last_used_step = NULL,
+    totp_pending_secret = NULL, totp_pending_expires_at = NULL
+WHERE email = '<user-email>';
+DELETE FROM recovery_codes
+WHERE user_id = (SELECT id FROM users WHERE email = '<user-email>');
+DELETE FROM two_factor_challenges
+WHERE user_id = (SELECT id FROM users WHERE email = '<user-email>');
+```
+
+Active sessions can be reviewed and revoked individually or in bulk from Settings. If a device is lost, revoke its session there; if no session is available, `DELETE FROM sessions_auth WHERE user_id = (SELECT id FROM users WHERE email = '<user-email>');` signs that account out everywhere. TOTP setup codes expire after 10 minutes; failed setup can be restarted from Settings.
+
 If an email key leaks: revoke/rotate it at the provider, update the Vercel env var, redeploy, and `DELETE FROM auth_tokens;` to invalidate any outstanding links.
 
 ## Secrets and sessions
 
-- Only `DATABASE_URL`, optional non-secret site URL configuration, and email provider settings live in Vercel env vars. `.env*`, `backups/`, and `*.dump` are gitignored.
+- Only `DATABASE_URL`, optional non-secret site URL configuration, and email provider settings live in Vercel env vars. TOTP 2FA and active-session management need no external keys. `.env*`, `backups/`, and `*.dump` are gitignored.
 - If the database URL leaks: rotate the role password in Neon (or create a new role/database branch), update `DATABASE_URL` in Vercel production, redeploy, and revoke old credentials.
 - Force logout every account (compromise response): `DELETE FROM sessions_auth;`
+- Invalidate outstanding 2FA login challenges: `DELETE FROM two_factor_challenges;`
 - Invalidate all outstanding password-reset/verification links: `DELETE FROM auth_tokens;`
 - Clear throttling after an incident/load test: `DELETE FROM rate_limits;`
 - To remove a demo/test user safely, delete workspaces they own first, then the user row (`sessions_auth`, `auth_tokens`, and memberships cascade). Never delete the production owner account.

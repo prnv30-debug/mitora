@@ -37,13 +37,26 @@ as practical, and credit reporters who want it. There is no paid bounty.
 - HttpOnly, SameSite=Lax, Secure session cookies; bcrypt (cost 12) passwords
 - Database-backed rate limits on login, registration, password-reset
   requests/consumption, verification resends, signed-in password changes,
-  invite joins, set logging, exports, and account deletion (hashed keys)
+  2FA setup/enable/disable and verification (IP + account), invite joins,
+  set logging, exports, and account deletion (hashed keys)
 - Password-reset and email-verification links use random 256-bit tokens stored
   only as SHA-256 hashes, expire after 30 minutes / 24 hours, are single-use
   and only consumed by POST confirmation; password reset signs out every session
 - Signed-in password changes verify the current password, update the hash in a
   guarded transaction, revoke every other session and outstanding auth token,
   and issue a fresh session to the current browser (rate limited to 10/hour)
+- Optional TOTP two-factor authentication (RFC 6238, 6 digits, 30-second step,
+  ±1-step verification window) requires the current password to begin setup,
+  expires pending setup after 10 minutes, stores recovery codes only as
+  SHA-256 hashes, and rejects TOTP replay using the last-used time step.
+  Password login issues only a short-lived, hash-only challenge cookie until a
+  TOTP or recovery code succeeds; five bad attempts exhaust the challenge and
+  challenges expire after 10 minutes. Disabling requires the password plus an
+  authenticator or recovery code; password resets preserve enabled 2FA.
+- Active-session management stores sanitized user agents (bounded to 512
+  characters, never rendered raw), throttled last-seen timestamps, and
+  scopes individual, current, and all-other session revocation to the
+  signed-in user and their current session token hash.
 - Nonce-based Content Security Policy with `strict-dynamic`, HSTS,
   frame denial, nosniff, COOP/CORP and permissions policy
 - Origin and content-type validation on mutating API routes
