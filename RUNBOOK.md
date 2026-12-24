@@ -75,9 +75,9 @@ Local test suites clean up their own `sec-e2e-%` / `email-e2e-%` users, owned wo
 ```bash
 npm test                              # progression unit tests
 npm run build                         # required before email E2E
-npm run test:email                    # 45 email-auth checks; starts its own server + mock Resend endpoint
+npm run test:email                    # 49 email-auth checks; starts its own server + mock Resend endpoint
 # with a local production server running on :3000:
-BASE=http://127.0.0.1:3000 npm run test:security   # 164 access-control/rate-limit/API checks
+BASE=http://127.0.0.1:3000 npm run test:security   # 177 access-control/rate-limit/API checks
 BASE=http://127.0.0.1:3000 npm run test:csp        # 54 header/CSP/hydration checks (including auth pages)
 ```
 
@@ -98,6 +98,8 @@ Password reset and email verification activate automatically when `EMAIL_FROM` a
 Resend's account currently has no verified domain, and the provided key is send-only. `onboarding@resend.dev` only delivers to the Resend account owner (`pranavm24bcs0126@iiitkottayam.ac.in`); arbitrary recipients require a verified domain, which is a user/domain action. A free Brevo account with a verified single sender (for example a Gmail address) is an alternative without a custom domain. Do not enable production reset/verification UI with a sender that cannot reach users. After adding env vars in Vercel, redeploy.
 
 Reset links expire after 30 minutes, verification links after 24 hours; both are single-use, stored only as SHA-256 hashes, and only consumed by POST. Resetting a password deletes all sessions and marks the email verified. Verification resends are limited to 3 per 15 minutes per account; reset requests to 3 per 15 minutes per email and 5 per 15 minutes per IP.
+
+Signed-in password changes are available from Settings even when email delivery is not configured. They require the current password, reject reusing it, are limited to 10 attempts per hour per account, delete every session and outstanding reset/verification token, and issue a fresh session cookie to the current browser.
 
 If an email key leaks: revoke/rotate it at the provider, update the Vercel env var, redeploy, and `DELETE FROM auth_tokens;` to invalidate any outstanding links.
 

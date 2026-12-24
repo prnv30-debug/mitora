@@ -40,6 +40,7 @@ const EMAIL_C = `email-e2e-${RUN}-c@example.test`;
 const UNKNOWN_EMAIL = `email-e2e-${RUN}-nobody@example.test`;
 const PASS = 'mitora-email-test-9x';
 const NEW_PASS = 'mitora-reset-new-94x';
+const CHANGED_PASS = 'mitora-change-pass-95x';
 const TEST_API_KEY = 'test-email-key';
 
 const emails = [];
@@ -486,6 +487,40 @@ try {
   ok('new password logs in', r.status === 303 && r.location.includes('/today'), `${r.status} ${r.location}`);
   r = await new Client('10.97.0.22').req('/login?reset=1');
   ok('login page explains the password was updated', r.status === 200 && r.text.includes('Password updated. Sign in with your new password.'), `${r.status}`);
+
+  const beforeChange = emails.length;
+  r = await submit(new Client('10.97.0.23'), '/forgot-password', 0, { email: EMAIL_C });
+  const mailBeforeChange = await waitForEmail((e) => e.to.includes(EMAIL_C) && e.subject === 'Reset your Mitora password', beforeChange);
+  const tokenBeforeChange = tokenFrom(mailBeforeChange ?? {}, 'reset-password');
+  r = await submit(loginClient, '/settings', 'name="currentPassword"', {
+    currentPassword: NEW_PASS,
+    password: CHANGED_PASS,
+    confirm: CHANGED_PASS,
+  });
+  const afterChangeSettings = await loginClient.req('/settings');
+  ok(
+    'signed-in password change succeeds and keeps the current session',
+    r.status === 200 &&
+      (r.text.includes('"ok":true') || r.text.includes('Password updated.')) &&
+      afterChangeSettings.status === 200 &&
+      afterChangeSettings.text.includes(EMAIL_C),
+    `${r.status} ${r.text.slice(0, 200)} settings=${afterChangeSettings.status}`,
+  );
+  const tokensAfterChange = await db.query('SELECT count(*)::int AS n FROM auth_tokens WHERE user_id = $1', [userC.id]);
+  r = await submit(new Client('10.97.0.24'), `/reset-password?token=${tokenBeforeChange}`, 'name="token"', {
+    password: 'mitora-change-reset-95x',
+    confirm: 'mitora-change-reset-95x',
+  });
+  ok(
+    'signed-in password change invalidates outstanding reset token',
+    tokensAfterChange.rows[0]?.n === 0 && r.status === 200 && r.text.includes('This password reset link is invalid or has expired'),
+    `tokens=${tokensAfterChange.rows[0]?.n} ${r.status} ${r.text.slice(0, 200)}`,
+  );
+  const changedLoginClient = new Client('10.97.0.25');
+  r = await submit(changedLoginClient, '/login', 0, { email: EMAIL_C, password: NEW_PASS });
+  ok('old password fails after signed-in password change', r.status === 200 && r.text.includes('Invalid email or password.'), `${r.status} ${r.text.slice(0, 200)}`);
+  r = await submit(changedLoginClient, '/login', 0, { email: EMAIL_C, password: CHANGED_PASS });
+  ok('new password logs in after signed-in password change', r.status === 303 && r.location.includes('/today'), `${r.status} ${r.location}`);
 
   const beforeExpired = emails.length;
   r = await submit(new Client('10.97.0.30'), '/forgot-password', 0, { email: EMAIL_C });

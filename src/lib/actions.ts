@@ -280,6 +280,51 @@ export async function resendVerificationAction(): Promise<ActionState> {
   return { ok: true, message: 'Verification email sent. Check your inbox and spam folder.' };
 }
 
+export async function changePasswordAction(_prev: ActionState, formData: FormData): Promise<ActionState> {
+  const user = await getAuthUser();
+  if (!user) redirect('/login');
+  const rl = await rateLimitDb(`password-change:${user.id}`, 10, 60 * 60);
+  if (!rl.ok) {
+    return { error: `Too many password change attempts. Try again in ${Math.max(1, Math.ceil(rl.retryInSec / 60))} min.` };
+  }
+
+  const currentParsed = loginPasswordSchema.safeParse(String(formData.get('currentPassword') ?? ''));
+  const passParsed = passwordSchema.safeParse(String(formData.get('password') ?? ''));
+  if (!passParsed.success) {
+    return { error: passParsed.error.issues[0]?.message ?? 'Invalid password.' };
+  }
+  if (String(formData.get('confirm') ?? '') !== passParsed.data) {
+    return { error: 'New passwords do not match.' };
+  }
+  if (!currentParsed.success) return { error: 'Current password is incorrect.' };
+
+  const row = await queryOne<{ password_hash: string }>(
+    'SELECT password_hash FROM users WHERE id = $1',
+    [user.id],
+  );
+  const ok = row ? await verifyPassword(currentParsed.data, row.password_hash) : false;
+  if (!ok || !row) return { error: 'Current password is incorrect.' };
+  if (currentParsed.data === passParsed.data) {
+    return { error: 'New password must be different from your current password.' };
+  }
+
+  const passwordHash = await hashPassword(passParsed.data);
+  const changed = await withTx(async (client) => {
+    const updated = await client.query(
+      'UPDATE users SET password_hash = $1 WHERE id = $2 AND password_hash = $3',
+      [passwordHash, user.id, row.password_hash],
+    );
+    if (updated.rowCount !== 1) return false;
+    await client.query('DELETE FROM sessions_auth WHERE user_id = $1', [user.id]);
+    await client.query('DELETE FROM auth_tokens WHERE user_id = $1', [user.id]);
+    return true;
+  });
+  if (!changed) return { error: 'Your password changed elsewhere. Try again.' };
+
+  await replaceSession(user.id);
+  return { ok: true, message: 'Password updated. Other sessions were signed out.' };
+}
+
 export async function loginAction(_prev: ActionState, formData: FormData): Promise<ActionState> {
   const emailParsed = emailSchema.safeParse(String(formData.get('email') ?? ''));
   const passParsed = loginPasswordSchema.safeParse(String(formData.get('password') ?? ''));
