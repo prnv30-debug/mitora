@@ -16,6 +16,8 @@ export function DeleteAccountForm({ email }: { email: string }) {
         name="confirm"
         type="email"
         autoComplete="off"
+        spellCheck={false}
+        autoCapitalize="none"
         maxLength={254}
         placeholder={email}
         required

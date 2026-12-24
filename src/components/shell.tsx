@@ -58,8 +58,7 @@ export async function AppShell({
 }) {
   const user = await getAuthUser();
   if (!user) redirect('/login');
-  await ensureBuiltinExercises();
-  const workspaces = await getWorkspacesForUser(user.id);
+  const [, workspaces] = await Promise.all([ensureBuiltinExercises(), getWorkspacesForUser(user.id)]);
   const ws = workspaces[0] ?? null;
   const edition = new Date().toISOString().slice(0, 7).replace('-', '.');
   const needsVerification =

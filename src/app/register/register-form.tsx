@@ -14,7 +14,7 @@ export function RegisterForm() {
       </div>
       <div className="field">
         <label className="label" htmlFor="email">Email</label>
-        <input className="inp" id="email" name="email" type="email" autoComplete="email" required maxLength={254} placeholder="you@example.com" />
+        <input className="inp" id="email" name="email" type="email" autoComplete="email" spellCheck={false} autoCapitalize="none" required maxLength={254} placeholder="you@example.com" />
       </div>
       <div className="field">
         <label className="label" htmlFor="password">Password</label>

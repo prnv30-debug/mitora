@@ -798,9 +798,14 @@ p {
 .inp:focus,
 .select:focus,
 .textarea:focus {
-  outline: none;
   border-color: var(--volt);
   background: var(--surface);
+}
+.inp:focus-visible,
+.select:focus-visible,
+.textarea:focus-visible {
+  outline: 2px solid var(--volt);
+  outline-offset: 2px;
 }
 .inp::placeholder {
   color: #59604f;
@@ -1509,9 +1514,12 @@ p {
   text-align: left;
 }
 .set-inp:focus {
-  outline: none;
   border-color: var(--volt);
   background: var(--surface);
+}
+.set-inp:focus-visible {
+  outline: 2px solid var(--volt);
+  outline-offset: 2px;
 }
 .set-inp:disabled {
   opacity: 0.55;

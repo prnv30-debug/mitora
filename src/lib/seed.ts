@@ -1,4 +1,5 @@
 import type { PoolClient } from 'pg';
+import { cache } from 'react';
 import { query, queryOne, withTx, uid, inviteCode } from './db';
 
 type Ex = { name: string; primary: string[]; secondary: string[]; equipment: string };
@@ -36,7 +37,7 @@ export type ExerciseRow = {
   equipment: string;
 };
 
-export async function ensureBuiltinExercises(): Promise<void> {
+export const ensureBuiltinExercises = cache(async (): Promise<void> => {
   const row = await queryOne<{ c: number }>('SELECT COUNT(*)::int AS c FROM exercises WHERE is_builtin');
   if ((row?.c ?? 0) >= BUILTIN.length) return;
   await withTx(async (client) => {
@@ -49,7 +50,7 @@ export async function ensureBuiltinExercises(): Promise<void> {
       );
     }
   });
-}
+});
 
 export async function getBuiltinExercises(): Promise<ExerciseRow[]> {
   const rows = await query<{

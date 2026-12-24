@@ -2,16 +2,18 @@
 
 import Link from 'next/link';
 import { useEffect } from 'react';
+import { reportClientError } from '@/lib/client-monitoring';
 
 export default function Error({
   error,
-  reset,
+  retry,
 }: {
-  error: Error & { digest?: string };
-  reset: () => void;
+  error: unknown;
+  retry: () => void;
 }) {
   useEffect(() => {
     console.error(error);
+    reportClientError(error, { source: 'error-boundary' });
   }, [error]);
 
   return (
@@ -25,7 +27,7 @@ export default function Error({
         are safe in the ledger. Try again, or head back to Today.
       </p>
       <div className="lp-cta">
-        <button type="button" onClick={reset} className="btn btn-primary btn-lg">
+        <button type="button" onClick={() => retry()} className="btn btn-primary btn-lg">
           Try again
         </button>
         <Link href="/today" className="btn btn-lg">Back to Today</Link>

@@ -11,7 +11,6 @@ export type CurrentContext = {
 export async function getCurrentContext(): Promise<CurrentContext | null> {
   const user = await getAuthUser();
   if (!user) return null;
-  await ensureBuiltinExercises();
-  const workspaces = await getWorkspacesForUser(user.id);
+  const [, workspaces] = await Promise.all([ensureBuiltinExercises(), getWorkspacesForUser(user.id)]);
   return { user, workspaces, activeWorkspace: workspaces[0] ?? null };
 }
