@@ -38,7 +38,8 @@ as practical, and credit reporters who want it. There is no paid bounty.
 - Database-backed rate limits on login, registration, password-reset
   requests/consumption, verification resends, signed-in password changes,
   2FA setup/enable/disable and verification (IP + account), invite joins,
-  set logging, exports, and account deletion (hashed keys)
+  set logging, exports, account deletion, and enabled client-error reports
+  (20 per 10 minutes per IP) (hashed keys)
 - Password-reset and email-verification links use random 256-bit tokens stored
   only as SHA-256 hashes, expire after 30 minutes / 24 hours, are single-use
   and only consumed by POST confirmation; password reset signs out every session
@@ -60,5 +61,14 @@ as practical, and credit reporters who want it. There is no paid bounty.
 - Nonce-based Content Security Policy with `strict-dynamic`, HSTS,
   frame denial, nosniff, COOP/CORP and permissions policy
 - Origin and content-type validation on mutating API routes
+- Optional error monitoring uses a server-only `SENTRY_DSN`. Browser errors are
+  posted same-origin to `/api/client-errors`, which enforces origin, JSON,
+  an 8 KiB body cap, schema/sanitization checks, and a per-IP rate limit only
+  when monitoring is enabled. Server/client events exclude request headers,
+  cookies, user/workspace identifiers, IPs, and query strings; emails,
+  credentials, secret-like values, and query values are redacted; fields are
+  length-capped; and Sentry delivery times out after 2.5 seconds without
+  blocking or surfacing errors. Browser reporting dedupes for 10 seconds and
+  caps concurrent requests at 4.
 - CSV export guarded against spreadsheet formula injection
 - Dependabot, `npm audit` in CI, pinned GitHub Actions, and read-only CI token

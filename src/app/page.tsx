@@ -9,8 +9,7 @@ export default async function Home({
 }: {
   searchParams: Promise<{ deleted?: string }>;
 }) {
-  const user = await getAuthUser();
-  const { deleted } = await searchParams;
+  const [user, { deleted }] = await Promise.all([getAuthUser(), searchParams]);
 
   return (
     <div className="landing">
