@@ -36,11 +36,14 @@ as practical, and credit reporters who want it. There is no paid bounty.
   set operation (athletes cannot build or assign blocks)
 - HttpOnly, SameSite=Lax, Secure session cookies; bcrypt (cost 12) passwords
 - Database-backed rate limits on login, registration, password-reset
-  requests/consumption, verification resends, invite joins, set logging, and
-  exports (hashed keys)
+  requests/consumption, verification resends, signed-in password changes,
+  invite joins, set logging, exports, and account deletion (hashed keys)
 - Password-reset and email-verification links use random 256-bit tokens stored
   only as SHA-256 hashes, expire after 30 minutes / 24 hours, are single-use
   and only consumed by POST confirmation; password reset signs out every session
+- Signed-in password changes verify the current password, update the hash in a
+  guarded transaction, revoke every other session and outstanding auth token,
+  and issue a fresh session to the current browser (rate limited to 10/hour)
 - Nonce-based Content Security Policy with `strict-dynamic`, HSTS,
   frame denial, nosniff, COOP/CORP and permissions policy
 - Origin and content-type validation on mutating API routes

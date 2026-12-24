@@ -4,6 +4,7 @@ import { requireUser } from '@/lib/auth';
 import { queryOne } from '@/lib/db';
 import { isEmailConfigured } from '@/lib/email';
 import { fmtDate } from '@/lib/format';
+import { ChangePasswordForm } from './change-password-form';
 import { DeleteAccountForm } from './delete-form';
 import { ResendVerificationForm } from './resend-verification-form';
 
@@ -83,6 +84,18 @@ export default async function SettingsPage() {
             <ResendVerificationForm />
           </>
         )}
+      </section>
+
+      <section className="sec" aria-labelledby="password-title">
+        <div className="sec-head">
+          <h2 id="password-title" className="sec-title">Password</h2>
+          <span className="sec-meta">Sign out other sessions</span>
+        </div>
+        <p className="page-sub" style={{ marginTop: 14 }}>
+          Change your password without waiting for email delivery. This browser
+          stays signed in; every other session and outstanding reset links are revoked.
+        </p>
+        <ChangePasswordForm />
       </section>
 
       <section className="sec" aria-labelledby="data-title">
