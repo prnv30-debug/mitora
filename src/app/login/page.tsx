@@ -15,11 +15,11 @@ export const metadata: Metadata = {
 export default async function LoginPage({
   searchParams,
 }: {
-  searchParams: Promise<{ reset?: string }>;
+  searchParams: Promise<{ reset?: string; twofa?: string }>;
 }) {
   const user = await getAuthUser();
   if (user) redirect('/today');
-  const { reset } = await searchParams;
+  const { reset, twofa } = await searchParams;
   const canResetPassword = isEmailConfigured();
 
   return (
@@ -61,6 +61,16 @@ export default async function LoginPage({
           {reset === '1' && (
             <div className="banner-ok" role="status" style={{ marginBottom: 16 }}>
               Password updated. Sign in with your new password.
+            </div>
+          )}
+          {twofa === 'exhausted' && (
+            <div className="banner-error" role="alert" style={{ marginBottom: 16 }}>
+              Too many incorrect codes. Sign in again to start a new verification.
+            </div>
+          )}
+          {twofa === 'expired' && (
+            <div className="banner-error" role="alert" style={{ marginBottom: 16 }}>
+              Your verification expired. Sign in again to continue.
             </div>
           )}
           <LoginForm />

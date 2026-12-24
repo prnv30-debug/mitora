@@ -1,5 +1,5 @@
 import fs from 'node:fs';
-import { createHash } from 'node:crypto';
+import { createHash, createHmac } from 'node:crypto';
 import { createRequire } from 'node:module';
 
 const BASE = (process.env.BASE || 'http://localhost:3000').replace(/\/$/, '');
@@ -32,6 +32,58 @@ const EMAIL_B = `sec-e2e-${RUN}-b@example.test`;
 const EMAIL_C = `sec-e2e-${RUN}-c@example.test`;
 const PASS = 'mitora-secure-test-9x';
 const TODAY = new Date().toISOString().slice(0, 10);
+const CHROME_MAC_UA =
+  'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36';
+const SAFARI_IPHONE_UA =
+  'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1';
+const FIREFOX_WINDOWS_UA =
+  'Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:130.0) Gecko/20100101 Firefox/130.0';
+
+function base32Decode(input) {
+  const alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';
+  let bits = 0;
+  let value = 0;
+  const bytes = [];
+  for (const ch of input.toUpperCase().replace(/=+$/g, '')) {
+    const idx = alphabet.indexOf(ch);
+    if (idx < 0) throw new Error(`invalid base32 char ${ch}`);
+    value = (value << 5) | idx;
+    bits += 5;
+    if (bits >= 8) {
+      bytes.push((value >>> (bits - 8)) & 255);
+      bits -= 8;
+    }
+    value &= (1 << bits) - 1;
+  }
+  return Buffer.from(bytes);
+}
+function totpAtStep(secret, step) {
+  const key = base32Decode(secret);
+  const counter = Buffer.alloc(8);
+  counter.writeBigUInt64BE(BigInt(step));
+  const digest = createHmac('sha1', key).update(counter).digest();
+  const offset = digest[digest.length - 1] & 0x0f;
+  const value =
+    ((digest[offset] & 0x7f) << 24) |
+    (digest[offset + 1] << 16) |
+    (digest[offset + 2] << 8) |
+    digest[offset + 3];
+  return String(value % 1_000_000).padStart(6, '0');
+}
+function currentTotp(secret) {
+  const step = Math.floor(Date.now() / 30000);
+  return { code: totpAtStep(secret, step), step };
+}
+function unusedTotpCode(secret) {
+  const step = Math.floor(Date.now() / 30000);
+  const valid = new Set();
+  for (let delta = -3; delta <= 3; delta++) valid.add(totpAtStep(secret, step + delta));
+  for (let i = 0; i < 2000; i++) {
+    const code = String(i).padStart(6, '0');
+    if (!valid.has(code)) return code;
+  }
+  return '999999';
+}
 
 let pass = 0, fail = 0;
 function ok(name, cond, extra = '') {
@@ -61,9 +113,12 @@ function hiddenFields(formHtml) {
 }
 class Client {
   cookies = new Map();
-  constructor(ip) { this.ip = ip; }
+  constructor(ip, userAgent = CHROME_MAC_UA) {
+    this.ip = ip;
+    this.userAgent = userAgent;
+  }
   async req(path, { method = 'GET', body, headers = {} } = {}) {
-    const h = { 'x-forwarded-for': this.ip, ...headers };
+    const h = { 'user-agent': this.userAgent, 'x-forwarded-for': this.ip, ...headers };
     const ck = [...this.cookies].map(([k, v]) => `${k}=${v}`).join('; ');
     if (ck) h.cookie = ck;
     const res = await fetch(BASE + path, { method, body, headers: h, redirect: 'manual', signal: AbortSignal.timeout(30000) });
@@ -145,8 +200,9 @@ try {
   ok('session cookie set after register', A.cookies.has('mitora_session'));
   const tokenA = A.cookies.get('mitora_session') ?? '';
   const tokenHashA = createHash('sha256').update(tokenA).digest('hex');
-  const authA = (await db.query('SELECT id, token_hash FROM sessions_auth WHERE user_id = (SELECT id FROM users WHERE email = $1) ORDER BY created_at DESC LIMIT 1', [EMAIL_A])).rows[0];
+  const authA = (await db.query('SELECT id, token_hash, user_agent, last_seen_at FROM sessions_auth WHERE user_id = (SELECT id FROM users WHERE email = $1) ORDER BY created_at DESC LIMIT 1', [EMAIL_A])).rows[0];
   ok('session stores only a SHA-256 token hash', !!authA?.token_hash && authA.token_hash === tokenHashA && authA.id !== tokenA && authA.token_hash !== tokenA, JSON.stringify({ id: authA?.id, hash: authA?.token_hash?.slice(0, 8) }));
+  ok('session stores browser metadata for device listing', authA?.user_agent === CHROME_MAC_UA && !!authA?.last_seen_at, `${authA?.user_agent} ${authA?.last_seen_at}`);
   r = await A.req('/');
   ok('signed-in visitor still sees landing', r.status === 200 && r.text.includes('The bar does not move') && r.text.includes('Open app'), `status ${r.status}`);
 
@@ -768,6 +824,266 @@ try {
   ok('old password fails after signed-in password change', r.status === 200 && r.text.includes('Invalid email or password.'), `${r.status} ${r.text.slice(0, 220)}`);
   r = await submit(loginAfterChange, '/login', 0, { email: EMAIL_C, password: CHANGE_PASS });
   ok('new password logs in after signed-in password change', r.status === 303 && r.location.includes('/today'), `${r.status} ${r.location}`);
+
+  // --- Active session management ---
+  const bLogin2 = new Client('10.99.0.30', SAFARI_IPHONE_UA);
+  const rBLogin2 = await submit(bLogin2, '/login', 0, { email: EMAIL_B, password: PASS });
+  const bLogin3 = new Client('10.99.0.31', FIREFOX_WINDOWS_UA);
+  const rBLogin3 = await submit(bLogin3, '/login', 0, { email: EMAIL_B, password: PASS });
+  ok('extra browsers sign in for session management', rBLogin2.status === 303 && rBLogin2.location.includes('/today') && rBLogin3.status === 303 && rBLogin3.location.includes('/today'), `${rBLogin2.status} ${rBLogin3.status}`);
+
+  let bSessionRows = (await db.query(
+    'SELECT id, token_hash, user_agent, last_seen_at FROM sessions_auth WHERE user_id = $1 AND expires_at > now() ORDER BY created_at',
+    [idB],
+  )).rows;
+  const bCurrentHash = createHash('sha256').update(B.cookies.get('mitora_session') ?? '').digest('hex');
+  const bCurrentRow = bSessionRows.find((s) => s.token_hash === bCurrentHash);
+  const b2Id = bSessionRows.find((s) => s.user_agent === SAFARI_IPHONE_UA)?.id;
+  const b3Id = bSessionRows.find((s) => s.user_agent === FIREFOX_WINDOWS_UA)?.id;
+  ok('each login records its browser user-agent', !!bCurrentRow && !!b2Id && !!b3Id && bSessionRows.filter((s) => s.user_agent === SAFARI_IPHONE_UA).length === 1, `current=${!!bCurrentRow} b2=${!!b2Id} b3=${!!b3Id}`);
+
+  r = await B.req('/settings');
+  ok('settings lists active sessions with device labels and no raw user agents',
+    r.status === 200 && r.text.includes('Active sessions') && r.text.includes('This device') &&
+    r.text.includes('Unknown device') && r.text.includes('Chrome on macOS') &&
+    r.text.includes('Safari on iPhone') && r.text.includes('Firefox on Windows') &&
+    r.text.includes(`data-session-id="${bCurrentRow?.id}"`) && !r.text.includes('Mozilla/5.0'),
+    `status ${r.status}`);
+
+  await db.query("UPDATE sessions_auth SET last_seen_at = now() - interval '10 minutes' WHERE id = $1", [bCurrentRow?.id]);
+  r = await B.req('/settings');
+  const bSeen = (await db.query('SELECT last_seen_at FROM sessions_auth WHERE id = $1', [bCurrentRow?.id])).rows[0];
+  ok('stale last_seen_at is refreshed on activity', r.status === 200 && !!bSeen?.last_seen_at && Date.now() - new Date(bSeen.last_seen_at).getTime() < 60000, `${r.status} ${bSeen?.last_seen_at}`);
+
+  const bSettingsPage = await B.req('/settings');
+  const b3FormHtml = formsOf(bSettingsPage.text).find((f) => f.includes(`value="${b3Id}"`)) ?? '';
+  const forgedRevoke = new FormData();
+  for (const [k, v] of hiddenFields(b3FormHtml)) forgedRevoke.append(k, v);
+  r = await C.req('/settings', {
+    method: 'POST',
+    body: forgedRevoke,
+    headers: { Accept: 'text/x-component', Origin: BASE },
+  });
+  r = await bLogin3.req('/settings');
+  const b3Still = (await db.query('SELECT count(*)::int AS n FROM sessions_auth WHERE id = $1', [b3Id])).rows[0].n;
+  ok('another user cannot revoke a session by id', r.status === 200 && r.text.includes(EMAIL_B) && b3Still === 1, `status ${r.status} ${r.location} rows=${b3Still}`);
+
+  r = await submit(B, '/settings', (f) => f.includes(`value="${b2Id}"`), {});
+  const b2Gone = (await db.query('SELECT count(*)::int AS n FROM sessions_auth WHERE id = $1', [b2Id])).rows[0].n;
+  const rB2After = await bLogin2.req('/settings');
+  ok('user can revoke an individual session', r.status === 303 && r.location.includes('session=revoked') && b2Gone === 0 && rB2After.status >= 300 && rB2After.status < 400 && rB2After.location.includes('/login'), `${r.status} ${r.location} gone=${b2Gone} b2=${rB2After.status} ${rB2After.location}`);
+  r = await B.req('/settings?session=revoked');
+  ok('revoked session shows a confirmation', r.status === 200 && plainText(r.text).includes('Session revoked.'), `status ${r.status}`);
+
+  const bLongUa = new Client('10.99.0.33', `M${'x'.repeat(700)}`);
+  r = await submit(bLongUa, '/login', 0, { email: EMAIL_B, password: PASS });
+  const bLongRow = (await db.query("SELECT user_agent FROM sessions_auth WHERE user_id = $1 AND user_agent LIKE 'Mxxx%'", [idB])).rows[0];
+  ok('oversized user-agent is capped at 512 characters', r.status === 303 && bLongRow?.user_agent?.length === 512, `status ${r.status} len=${bLongRow?.user_agent?.length}`);
+
+  r = await submit(B, '/settings', (f) => f.includes('Sign out other devices'), {});
+  bSessionRows = (await db.query('SELECT id FROM sessions_auth WHERE user_id = $1 AND expires_at > now()', [idB])).rows;
+  const rB3After = await bLogin3.req('/settings');
+  const rLongAfter = await bLongUa.req('/settings');
+  ok('user can sign out all other sessions', r.status === 303 && r.location.includes('session=others') && bSessionRows.length === 1 && bSessionRows[0].id === bCurrentRow?.id && rB3After.status >= 300 && rB3After.status < 400 && rB3After.location.includes('/login') && rLongAfter.status >= 300 && rLongAfter.status < 400 && rLongAfter.location.includes('/login'), `${r.status} ${r.location} left=${bSessionRows.length} b3=${rB3After.status} long=${rLongAfter.status}`);
+
+  const cSelf = new Client('10.99.0.32');
+  r = await submit(cSelf, '/login', 0, { email: EMAIL_C, password: CHANGE_PASS });
+  const cSelfLoginOk = r.status === 303 && r.location.includes('/today');
+  const cSelfHash = createHash('sha256').update(cSelf.cookies.get('mitora_session') ?? '').digest('hex');
+  const cSelfRow = (await db.query('SELECT id FROM sessions_auth WHERE token_hash = $1', [cSelfHash])).rows[0];
+  const rSelfSignout = await submit(cSelf, '/settings', (f) => f.includes(`value="${cSelfRow?.id}"`), {});
+  const cSelfLeft = (await db.query('SELECT count(*)::int AS n FROM sessions_auth WHERE id = $1', [cSelfRow?.id])).rows[0].n;
+  const rCurrentAfterSelf = await C.req('/settings');
+  ok('signing out the current session clears its cookie and row', cSelfLoginOk && rSelfSignout.status === 303 && rSelfSignout.location.includes('/login') && !cSelf.cookies.has('mitora_session') && cSelfLeft === 0 && rCurrentAfterSelf.status === 200, `login=${cSelfLoginOk} signout=${rSelfSignout.status} ${rSelfSignout.location} left=${cSelfLeft} cookie=${cSelf.cookies.has('mitora_session')} current=${rCurrentAfterSelf.status}`);
+
+  // --- TOTP two-factor authentication ---
+  const setupPick = (f) => f.includes('Set up authenticator');
+  r = await submit(C, '/settings', setupPick, { currentPassword: 'wrong-current-pass' });
+  let totpUser = (await db.query('SELECT totp_pending_secret, totp_enabled_at FROM users WHERE id = $1', [idC])).rows[0];
+  ok('2FA setup requires the current password', r.status === 200 && r.text.includes('Current password is incorrect.') && !totpUser?.totp_pending_secret && !totpUser?.totp_enabled_at, `${r.status} ${r.text.slice(0, 220)}`);
+
+  r = await submit(C, '/settings', setupPick, { currentPassword: CHANGE_PASS });
+  totpUser = (await db.query(
+    `SELECT totp_pending_secret, totp_enabled_at,
+       (totp_pending_expires_at > now() AND totp_pending_expires_at < now() + interval '11 minutes') AS pending_valid
+     FROM users WHERE id = $1`,
+    [idC],
+  )).rows[0];
+  const pendingSecret1 = totpUser?.totp_pending_secret;
+  ok('2FA setup generates a pending secret and redirects to enrollment', r.status === 303 && r.location.includes('/settings/2fa') && /^[A-Z2-7]{32}$/.test(pendingSecret1 ?? '') && !!totpUser?.pending_valid && !totpUser?.totp_enabled_at, `${r.status} ${r.location}`);
+
+  r = await C.req('/settings/2fa');
+  const formatted1 = pendingSecret1.replace(/(.{4})/g, '$1 ').trim();
+  const enableFormHtml = formsOf(r.text).find((f) => f.includes('Enable two-factor')) ?? '';
+  const enableFields = hiddenFields(enableFormHtml);
+  ok('2FA enrollment renders QR, manual key, and verification form', r.status === 200 && r.text.includes('qr-frame') && r.text.includes('<svg') && r.text.includes(formatted1) && r.text.includes('name="code"') && enableFields.length > 0, `status ${r.status} fields=${enableFields.length}`);
+
+  await db.query("UPDATE users SET totp_pending_expires_at = now() - interval '1 minute' WHERE id = $1", [idC]);
+  r = await C.req('/settings/2fa');
+  const expiredPageOk = r.status === 200 && plainText(r.text).includes('expired');
+  const expiredEnable = new FormData();
+  for (const [k, v] of enableFields) expiredEnable.append(k, v);
+  expiredEnable.append('code', currentTotp(pendingSecret1).code);
+  r = await C.req('/settings/2fa', { method: 'POST', body: expiredEnable, headers: { Accept: 'text/x-component', Origin: BASE } });
+  ok('expired 2FA setup cannot be enabled and shows an expired state', expiredPageOk && r.status === 200 && r.text.includes('Setup expired.'), `${r.status} ${r.text.slice(0, 220)}`);
+
+  r = await submit(C, '/settings', setupPick, { currentPassword: CHANGE_PASS });
+  totpUser = (await db.query('SELECT totp_pending_secret FROM users WHERE id = $1', [idC])).rows[0];
+  const pendingSecret = totpUser?.totp_pending_secret;
+  ok('2FA setup can restart after expiry with a new secret', r.status === 303 && r.location.includes('/settings/2fa') && /^[A-Z2-7]{32}$/.test(pendingSecret ?? '') && pendingSecret !== pendingSecret1, `${r.status} ${pendingSecret === pendingSecret1}`);
+
+  r = await submit(C, '/settings/2fa', (f) => f.includes('Enable two-factor'), { code: unusedTotpCode(pendingSecret) });
+  totpUser = (await db.query('SELECT totp_enabled_at FROM users WHERE id = $1', [idC])).rows[0];
+  ok('2FA enable rejects an invalid authenticator code', r.status === 200 && r.text.includes('That code is not valid.') && !totpUser?.totp_enabled_at, `${r.status} ${r.text.slice(0, 220)}`);
+
+  r = await submit(C, '/settings/2fa', (f) => f.includes('Enable two-factor'), { code: currentTotp(pendingSecret).code });
+  const recoveryCodes = [...new Set(r.text.match(/[A-Z2-7]{4}-[A-Z2-7]{4}/g) ?? [])];
+  totpUser = (await db.query(
+    `SELECT totp_secret, totp_enabled_at, totp_last_used_step, totp_pending_secret, totp_pending_expires_at
+     FROM users WHERE id = $1`,
+    [idC],
+  )).rows[0];
+  const dbRecoveryRows = (await db.query('SELECT code_hash FROM recovery_codes WHERE user_id = $1 ORDER BY code_hash', [idC])).rows.map((x) => x.code_hash);
+  const expectedHashes = recoveryCodes.map((c) => createHash('sha256').update(c.replace('-', '')).digest('hex')).sort();
+  ok('2FA enable stores the secret and 8 hashed recovery codes once', r.status === 200 && recoveryCodes.length === 8 && totpUser?.totp_secret === pendingSecret && !!totpUser?.totp_enabled_at && totpUser?.totp_pending_secret === null && totpUser?.totp_pending_expires_at === null && totpUser?.totp_last_used_step === null && dbRecoveryRows.length === 8 && dbRecoveryRows.every((h, i) => h === expectedHashes[i]), `status=${r.status} codes=${recoveryCodes.length} enabled=${!!totpUser?.totp_enabled_at} db=${dbRecoveryRows.length} pendingCleared=${totpUser?.totp_pending_secret === null && totpUser?.totp_pending_expires_at === null} hashesMatch=${dbRecoveryRows.every((h, i) => h === expectedHashes[i])}`);
+
+  r = await C.req('/settings/2fa');
+  const enabledPageText = plainText(r.text);
+  const enabledPageOk = r.status === 200 && enabledPageText.includes('Two-factor is on.') && enabledPageText.includes('Two-factor authentication is already enabled.') && !r.text.includes(pendingSecret) && !r.text.includes('id="totp-enable-code"');
+  r = await C.req('/settings');
+  const enabledSettingsText = plainText(r.text);
+  ok('settings shows 2FA enabled without revealing recovery codes', enabledPageOk && r.status === 200 && enabledSettingsText.includes('Enabled · authenticator app') && enabledSettingsText.includes('8 of 8 recovery codes remaining.') && !recoveryCodes.some((c) => r.text.includes(c)) && r.text.includes('id="totp-disable-code"'), `enabledPage=${enabledPageOk} status=${r.status}`);
+
+  const C3 = new Client('10.99.0.40');
+  const cSessionsBeforeChallenge = (await db.query('SELECT count(*)::int AS n FROM sessions_auth WHERE user_id = $1', [idC])).rows[0].n;
+  r = await submit(C3, '/login', 0, { email: EMAIL_C, password: CHANGE_PASS });
+  const c3Challenge = C3.cookies.get('mitora_2fa') ?? '';
+  const c3ChallengeRow = c3Challenge
+    ? (await db.query('SELECT token_hash, attempts FROM two_factor_challenges WHERE token_hash = $1', [createHash('sha256').update(c3Challenge).digest('hex')])).rows[0]
+    : null;
+  const cSessionsDuringChallenge = (await db.query('SELECT count(*)::int AS n FROM sessions_auth WHERE user_id = $1', [idC])).rows[0].n;
+  ok('password login for a 2FA account redirects to a challenge without a session', r.status === 303 && r.location.includes('/login/2fa') && !C3.cookies.has('mitora_session') && !!c3Challenge && !!c3ChallengeRow && c3ChallengeRow.attempts === 0 && cSessionsDuringChallenge === cSessionsBeforeChallenge, `${r.status} ${r.location} challenge=${!!c3ChallengeRow} sessions=${cSessionsBeforeChallenge}->${cSessionsDuringChallenge}`);
+
+  r = await C3.req('/login/2fa');
+  ok('2FA challenge page asks for an authenticator or recovery code', r.status === 200 && plainText(r.text).includes('Check your device') && r.text.includes('name="code"') && plainText(r.text).includes('Verify and sign in'), `status ${r.status}`);
+  r = await new Client('10.99.0.42').req('/login/2fa');
+  ok('2FA challenge page redirects without a challenge cookie', r.status >= 300 && r.status < 400 && r.location.includes('/login'), `${r.status} ${r.location}`);
+
+  r = await submit(C3, '/login/2fa', (f) => f.includes('Verify and sign in'), { code: unusedTotpCode(pendingSecret) });
+  const c3AfterWrong = (await db.query(
+    `SELECT c.attempts,
+       (SELECT count(*)::int FROM sessions_auth s WHERE s.user_id = $2) AS sessions
+     FROM two_factor_challenges c WHERE c.token_hash = $1`,
+    [createHash('sha256').update(c3Challenge).digest('hex'), idC],
+  )).rows[0];
+  ok('2FA login rejects a wrong code, counts the attempt, and creates no session', r.status === 200 && r.text.includes('Invalid verification code or recovery code.') && r.text.includes('4 attempts left.') && c3AfterWrong?.attempts === 1 && c3AfterWrong?.sessions === cSessionsBeforeChallenge && !C3.cookies.has('mitora_session'), `${r.status} ${r.text.slice(0, 200)} attempts=${c3AfterWrong?.attempts} sessions=${c3AfterWrong?.sessions}`);
+
+  const c3Valid = currentTotp(pendingSecret);
+  r = await submit(C3, '/login/2fa', (f) => f.includes('Verify and sign in'), { code: c3Valid.code });
+  const c3Hash = createHash('sha256').update(C3.cookies.get('mitora_session') ?? '').digest('hex');
+  const c3SessionRow = (await db.query('SELECT id FROM sessions_auth WHERE token_hash = $1', [c3Hash])).rows[0];
+  totpUser = (await db.query('SELECT totp_last_used_step FROM users WHERE id = $1', [idC])).rows[0];
+  const c3ChallengesLeft = (await db.query('SELECT count(*)::int AS n FROM two_factor_challenges WHERE user_id = $1', [idC])).rows[0].n;
+  ok('2FA login with TOTP creates a session, clears the challenge, and records the used step', r.status === 303 && r.location.includes('/today') && C3.cookies.has('mitora_session') && !C3.cookies.has('mitora_2fa') && !!c3SessionRow && totpUser?.totp_last_used_step != null && Number(totpUser.totp_last_used_step) >= c3Valid.step && c3ChallengesLeft === 0, `${r.status} ${r.location} session=${!!c3SessionRow} step=${totpUser?.totp_last_used_step} expected=${c3Valid.step} challenges=${c3ChallengesLeft}`);
+  r = await C3.req('/settings');
+  ok('session created after TOTP challenge is signed in and shows recovery count', r.status === 200 && r.text.includes(EMAIL_C) && plainText(r.text).includes('8 of 8 recovery codes remaining.'), `status ${r.status}`);
+
+  const C4 = new Client('10.99.0.41');
+  r = await submit(C4, '/login', 0, { email: EMAIL_C, password: CHANGE_PASS });
+  const c4LoginOk = r.status === 303 && r.location.includes('/login/2fa');
+  r = await submit(C4, '/login/2fa', (f) => f.includes('Verify and sign in'), { code: c3Valid.code });
+  const c4ChallengeHash = createHash('sha256').update(C4.cookies.get('mitora_2fa') ?? '').digest('hex');
+  const c4ReplayAttempts = (await db.query('SELECT attempts FROM two_factor_challenges WHERE token_hash = $1', [c4ChallengeHash])).rows[0]?.attempts;
+  ok('2FA login rejects a replayed TOTP code', c4LoginOk && r.status === 200 && r.text.includes('Invalid verification code or recovery code.') && !C4.cookies.has('mitora_session') && c4ReplayAttempts === 1, `${r.status} ${r.text.slice(0, 200)} attempts=${c4ReplayAttempts}`);
+
+  const rc0 = recoveryCodes[0];
+  const rc0Hash = createHash('sha256').update(rc0.replace('-', '')).digest('hex');
+  r = await submit(C4, '/login/2fa', (f) => f.includes('Verify and sign in'), { code: rc0.toLowerCase().replace('-', ' ') });
+  const rc0Row = (await db.query('SELECT used_at FROM recovery_codes WHERE id = (SELECT id FROM recovery_codes WHERE user_id = $1 AND code_hash = $2)', [idC, rc0Hash])).rows[0];
+  const c4Hash = createHash('sha256').update(C4.cookies.get('mitora_session') ?? '').digest('hex');
+  const c4SessionRow = (await db.query('SELECT id FROM sessions_auth WHERE token_hash = $1', [c4Hash])).rows[0];
+  const c4ChallengesLeft = (await db.query('SELECT count(*)::int AS n FROM two_factor_challenges WHERE user_id = $1', [idC])).rows[0].n;
+  ok('2FA login accepts a single-use recovery code with flexible formatting', r.status === 303 && r.location.includes('/today') && C4.cookies.has('mitora_session') && !C4.cookies.has('mitora_2fa') && !!rc0Row?.used_at && !!c4SessionRow && c4ChallengesLeft === 0, `${r.status} ${r.location} used=${!!rc0Row?.used_at} session=${!!c4SessionRow} challenges=${c4ChallengesLeft}`);
+  r = await C4.req('/settings');
+  ok('recovery code use decrements the remaining count', r.status === 200 && plainText(r.text).includes('7 of 8 recovery codes remaining.'), `status ${r.status}`);
+
+  const C5 = new Client('10.99.0.43');
+  r = await submit(C5, '/login', 0, { email: EMAIL_C, password: CHANGE_PASS });
+  const c5LoginOk = r.status === 303 && r.location.includes('/login/2fa');
+  r = await submit(C5, '/login/2fa', (f) => f.includes('Verify and sign in'), { code: rc0 });
+  const c5ChallengeHash = createHash('sha256').update(C5.cookies.get('mitora_2fa') ?? '').digest('hex');
+  const c5ReplayAttempts = (await db.query('SELECT attempts FROM two_factor_challenges WHERE token_hash = $1', [c5ChallengeHash])).rows[0]?.attempts;
+  ok('a used recovery code cannot be replayed', c5LoginOk && r.status === 200 && r.text.includes('Invalid verification code or recovery code.') && !C5.cookies.has('mitora_session') && c5ReplayAttempts === 1, `${r.status} ${r.text.slice(0, 200)} attempts=${c5ReplayAttempts}`);
+  r = await submit(C5, '/login/2fa', (f) => f.includes('Verify and sign in'), { code: recoveryCodes[1] });
+  const c5RecoveryLeft = (await db.query('SELECT count(*)::int AS n FROM recovery_codes WHERE user_id = $1 AND used_at IS NULL', [idC])).rows[0].n;
+  const c5Hash = createHash('sha256').update(C5.cookies.get('mitora_session') ?? '').digest('hex');
+  const c5SessionRow = (await db.query('SELECT id FROM sessions_auth WHERE token_hash = $1', [c5Hash])).rows[0];
+  ok('second recovery code works once and leaves six unused', r.status === 303 && r.location.includes('/today') && C5.cookies.has('mitora_session') && c5RecoveryLeft === 6 && !!c5SessionRow, `${r.status} ${r.location} left=${c5RecoveryLeft} session=${!!c5SessionRow}`);
+  r = await C5.req('/settings');
+  ok('settings reflects remaining recovery codes after two uses', r.status === 200 && plainText(r.text).includes('6 of 8 recovery codes remaining.'), `status ${r.status}`);
+
+  const C6 = new Client('10.99.0.44');
+  r = await submit(C6, '/login', 0, { email: EMAIL_C, password: CHANGE_PASS });
+  const c6LoginOk = r.status === 303 && r.location.includes('/login/2fa');
+  let c6Last;
+  for (let i = 0; i < 5; i++) {
+    c6Last = await submit(C6, '/login/2fa', (f) => f.includes('Verify and sign in'), { code: unusedTotpCode(pendingSecret) });
+  }
+  const c6ChallengesLeft = (await db.query('SELECT count(*)::int AS n FROM two_factor_challenges WHERE user_id = $1', [idC])).rows[0].n;
+  const rC6Login = await C6.req('/login?twofa=exhausted');
+  ok('2FA challenge locks after five failed attempts and clears its cookie', c6LoginOk && c6Last?.status === 303 && c6Last.location.includes('/login?twofa=exhausted') && plainText(rC6Login.text).includes('Too many incorrect codes.') && !C6.cookies.has('mitora_2fa') && !C6.cookies.has('mitora_session') && c6ChallengesLeft === 0, `${c6LoginOk} ${c6Last?.status} ${c6Last?.location} challenges=${c6ChallengesLeft}`);
+
+  const CExp = new Client('10.99.0.45');
+  r = await submit(CExp, '/login', 0, { email: EMAIL_C, password: CHANGE_PASS });
+  const cExpLoginOk = r.status === 303 && r.location.includes('/login/2fa');
+  r = await CExp.req('/login/2fa');
+  const cExpFields = hiddenFields(formsOf(r.text).find((f) => f.includes('Verify and sign in')) ?? '');
+  const cExpPageOk = r.status === 200 && cExpFields.length > 0;
+  await db.query("UPDATE two_factor_challenges SET expires_at = now() - interval '1 minute' WHERE user_id = $1", [idC]);
+  r = await CExp.req('/login/2fa');
+  const cExpRedirectOk = r.status >= 300 && r.status < 400 && r.location.includes('/login');
+  const expBody = new FormData();
+  for (const [k, v] of cExpFields) expBody.append(k, v);
+  expBody.append('code', currentTotp(pendingSecret).code);
+  const rExpPost = await CExp.req('/login/2fa', { method: 'POST', body: expBody, headers: { Accept: 'text/x-component', Origin: BASE } });
+  const cExpChallenges = (await db.query('SELECT count(*)::int AS n FROM two_factor_challenges WHERE user_id = $1', [idC])).rows[0].n;
+  ok('expired 2FA challenge cannot complete login and its cookie is cleared', cExpLoginOk && cExpPageOk && cExpRedirectOk && rExpPost.status === 303 && rExpPost.location.includes('/login') && !CExp.cookies.has('mitora_session') && !CExp.cookies.has('mitora_2fa') && cExpChallenges === 0, `${rExpPost.status} ${rExpPost.location} cookie=${CExp.cookies.has('mitora_2fa')} challenges=${cExpChallenges}`);
+
+  const disablePick = (f) => f.includes('Disable two-factor');
+  r = await submit(C, '/settings', disablePick, { currentPassword: 'wrong-password-xx', code: unusedTotpCode(pendingSecret) });
+  let disableState = (await db.query(
+    `SELECT (totp_enabled_at IS NOT NULL) AS enabled,
+       (SELECT count(*)::int FROM recovery_codes WHERE user_id = u.id AND used_at IS NULL) AS codes
+     FROM users u WHERE id = $1`,
+    [idC],
+  )).rows[0];
+  ok('2FA disable requires the current password', r.status === 200 && r.text.includes('Current password is incorrect.') && disableState?.enabled && disableState?.codes === 6, `${r.status} ${r.text.slice(0, 200)} enabled=${disableState?.enabled} codes=${disableState?.codes}`);
+
+  r = await submit(C, '/settings', disablePick, { currentPassword: CHANGE_PASS, code: unusedTotpCode(pendingSecret) });
+  disableState = (await db.query(
+    `SELECT (totp_enabled_at IS NOT NULL) AS enabled,
+       (SELECT count(*)::int FROM recovery_codes WHERE user_id = u.id AND used_at IS NULL) AS codes
+     FROM users u WHERE id = $1`,
+    [idC],
+  )).rows[0];
+  ok('2FA disable rejects an invalid authenticator code', r.status === 200 && r.text.includes('Invalid authenticator or recovery code.') && disableState?.enabled && disableState?.codes === 6, `${r.status} ${r.text.slice(0, 200)} enabled=${disableState?.enabled} codes=${disableState?.codes}`);
+
+  r = await submit(C, '/settings', disablePick, { currentPassword: CHANGE_PASS, code: recoveryCodes[2] });
+  const disableRow = (await db.query(
+    `SELECT totp_secret, totp_enabled_at, totp_pending_secret,
+       (SELECT count(*)::int FROM recovery_codes WHERE user_id = u.id) AS codes,
+       (SELECT count(*)::int FROM two_factor_challenges WHERE user_id = u.id) AS challenges
+     FROM users u WHERE id = $1`,
+    [idC],
+  )).rows[0];
+  ok('2FA disable with password and recovery code clears secrets and all codes', r.status === 303 && r.location.includes('twofa=disabled') && disableRow?.totp_secret === null && disableRow?.totp_enabled_at === null && disableRow?.totp_pending_secret === null && disableRow?.codes === 0 && disableRow?.challenges === 0, `${r.status} ${r.location} ${JSON.stringify(disableRow)}`);
+
+  r = await C.req('/settings?twofa=disabled');
+  ok('settings shows the 2FA disabled confirmation and setup form', r.status === 200 && plainText(r.text).includes('Two-factor authentication disabled.') && r.text.includes('Set up authenticator') && !r.text.includes('id="totp-disable-code"'), `status ${r.status}`);
+
+  const C7 = new Client('10.99.0.46');
+  r = await submit(C7, '/login', 0, { email: EMAIL_C, password: CHANGE_PASS });
+  ok('login skips 2FA after it is disabled', r.status === 303 && r.location.includes('/today') && C7.cookies.has('mitora_session') && !C7.cookies.has('mitora_2fa'), `${r.status} ${r.location} session=${C7.cookies.has('mitora_session')}`);
 
   // --- Delete account requires matching email and password ---
   const delPick = (f) => f.includes('Delete my account');
