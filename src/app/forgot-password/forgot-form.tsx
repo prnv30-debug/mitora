@@ -22,6 +22,8 @@ export function ForgotPasswordForm() {
           name="email"
           type="email"
           autoComplete="email"
+          spellCheck={false}
+          autoCapitalize="none"
           required
           maxLength={254}
           placeholder="you@example.com"

@@ -1111,6 +1111,34 @@ try {
     [idA],
   )).rows[0];
   ok('deleting account removes freeform sessions and workspaces', goneA.users === 0 && goneA.sessions === 0 && goneA.exercise_rows === 0 && goneA.workspaces === 0, JSON.stringify(goneA));
+
+  async function postClientError(body, headers = {}) {
+    return fetch(`${BASE}/api/client-errors`, {
+      method: 'POST',
+      headers: { Origin: BASE, 'content-type': 'application/json', ...headers },
+      body,
+      redirect: 'manual',
+      signal: AbortSignal.timeout(30000),
+    });
+  }
+  let apiRes = await postClientError(JSON.stringify({ message: 'boom' }), { Origin: 'https://evil.example' });
+  ok('client error endpoint rejects cross-origin reports', apiRes.status === 403 && (await apiRes.text()).includes('forbidden'), `status ${apiRes.status}`);
+  apiRes = await postClientError('{}', { 'content-type': 'text/plain' });
+  ok('client error endpoint rejects non-JSON content type', apiRes.status === 415, `status ${apiRes.status}`);
+  apiRes = await postClientError(JSON.stringify({ message: 'x'.repeat(9000) }));
+  ok('client error endpoint rejects oversized bodies', apiRes.status === 413, `status ${apiRes.status}`);
+  apiRes = await postClientError('{');
+  ok('client error endpoint rejects invalid JSON', apiRes.status === 400, `status ${apiRes.status}`);
+  apiRes = await postClientError(JSON.stringify({ message: '' }));
+  ok('client error endpoint rejects missing messages', apiRes.status === 400, `status ${apiRes.status}`);
+  apiRes = await postClientError(JSON.stringify({
+    name: 'TypeError',
+    message: 'Production smoke error for alice@example.com token=querysecret',
+    source: 'window-error',
+    path: '/settings?token=querysecret',
+    stack: 'TypeError: boom\n    at test (app.js:1:1)',
+  }));
+  ok('client error endpoint accepts valid same-origin reports', apiRes.status === 204 && (await apiRes.text()) === '', `status ${apiRes.status}`);
 } catch (err) {
   fail++;
   console.error('SCRIPT ERROR', err);

@@ -73,11 +73,11 @@ Local test suites clean up their own `sec-e2e-%` / `email-e2e-%` users, owned wo
 ## Tests
 
 ```bash
-npm test                              # progression, TOTP and device-session unit tests (16)
+npm test                              # progression, TOTP, device-session and monitoring unit tests (23)
 npm run build                         # required before email E2E
 npm run test:email                    # 49 email-auth checks; starts its own server + mock Resend endpoint
 # with a local production server running on :3000:
-BASE=http://127.0.0.1:3000 npm run test:security   # 215 access-control/rate-limit/2FA/session/API checks
+BASE=http://127.0.0.1:3000 npm run test:security   # 221 access-control/rate-limit/2FA/session/API/client-error checks
 BASE=http://127.0.0.1:3000 npm run test:csp        # 54 header/CSP/hydration checks (including auth pages)
 ```
 
@@ -118,16 +118,24 @@ Active sessions can be reviewed and revoked individually or in bulk from Setting
 
 If an email key leaks: revoke/rotate it at the provider, update the Vercel env var, redeploy, and `DELETE FROM auth_tokens;` to invalidate any outstanding links.
 
+## Error monitoring (optional)
+
+Application exception monitoring uses a Sentry-compatible DSN and stays fully disabled when unset. To enable it, create a Sentry project, add `SENTRY_DSN` as a server-only Vercel environment variable (`https://<public-key>@<host>/<project-id>`), and redeploy. Keep the DSN server-only; do not prefix it with `NEXT_PUBLIC_`.
+
+Server errors are sent through Next.js request instrumentation, and browser errors/React error boundaries post to the same-origin `/api/client-errors` route. The route accepts JSON up to 8 KiB and, when monitoring is enabled, limits clients to 20 reports per 10 minutes per IP. Reports omit request headers, cookies, user/workspace IDs, IPs, and query strings; emails, credentials, secret-like values, and query values are redacted; field lengths are capped. Delivery has a 2.5-second timeout and failures are swallowed, so Sentry outages or bad credentials cannot break app requests and are not retried. The client dedupes reports for 10 seconds and caps in-flight posts at 4. No source maps or session replays are uploaded.
+
+Verify on a preview deployment (never by causing real production errors): trigger a controlled server and browser error, confirm both appear redacted in the Sentry project, and confirm alerts are configured. With no DSN, `/api/client-errors` returns `204` after validation and makes no external request. To disable monitoring, remove `SENTRY_DSN` from Vercel and redeploy. If the Sentry key is abused, rotate the client key in Sentry, update `SENTRY_DSN`, and redeploy; also review Vercel function logs for unrelated failures because monitoring transport errors are intentionally silent.
+
 ## Secrets and sessions
 
-- Only `DATABASE_URL`, optional non-secret site URL configuration, and email provider settings live in Vercel env vars. TOTP 2FA and active-session management need no external keys. `.env*`, `backups/`, and `*.dump` are gitignored.
+- Only `DATABASE_URL`, optional non-secret site URL configuration, email provider settings, and optional `SENTRY_DSN` live in Vercel env vars. TOTP 2FA and active-session management need no external keys. `.env*`, `backups/`, and `*.dump` are gitignored.
 - If the database URL leaks: rotate the role password in Neon (or create a new role/database branch), update `DATABASE_URL` in Vercel production, redeploy, and revoke old credentials.
 - Force logout every account (compromise response): `DELETE FROM sessions_auth;`
 - Invalidate outstanding 2FA login challenges: `DELETE FROM two_factor_challenges;`
 - Invalidate all outstanding password-reset/verification links: `DELETE FROM auth_tokens;`
 - Clear throttling after an incident/load test: `DELETE FROM rate_limits;`
 - To remove a demo/test user safely, delete workspaces they own first, then the user row (`sessions_auth`, `auth_tokens`, and memberships cascade). Never delete the production owner account.
-- Revoke Vercel/Neon/GitHub tokens if a laptop or token is lost; rotate email provider keys when configured.
+- Revoke Vercel/Neon/GitHub tokens if a laptop or token is lost; rotate email provider keys and the Sentry DSN client key when configured.
 
 ## Incident checklist
 
@@ -139,7 +147,7 @@ If an email key leaks: revoke/rotate it at the provider, update the Vercel env v
 
 ## Free monitoring
 
-`.github/workflows/uptime.yml` runs every 30 minutes (and on demand) against production: `/api/health`, CSP/HSTS/frame/nosniff headers, and `security.txt`. A failed run notifies the repository owner through GitHub Actions; there are no external monitoring accounts or secrets. Application exception monitoring still needs a Sentry DSN or similar provider.
+`.github/workflows/uptime.yml` runs every 30 minutes (and on demand) against production: `/api/health`, CSP/HSTS/frame/nosniff headers, and `security.txt`. A failed run notifies the repository owner through GitHub Actions; the uptime workflow uses no external monitoring accounts or secrets. Application exception monitoring is independently optional and activates when `SENTRY_DSN` is set (see above).
 
 Vercel's free Firewall layer has automatic DDoS mitigations/active mitigations on, and the built-in default alert rule notifies the team owner of high-severity alerts. Managed Bot Protection is left **Off**: setting it to Challenge returned `429` to non-browser checks and would break this workflow; custom WAF features may require Pro.
 
@@ -147,5 +155,5 @@ Vercel's free Firewall layer has automatic DDoS mitigations/active mitigations o
 
 - Enable 2FA on GitHub, Vercel, and Neon (account UI only; cannot be turned on via CLI/API).
 - Neon Free's 6-hour instant restore is automatic; take a manual snapshot (1 allowed) or local `pg_dump` before risky changes. Longer PITR windows and scheduled snapshots are paid-plan features.
-- Create a Sentry project and provide a DSN for runtime error alerts.
+- Create a Sentry project, set `SENTRY_DSN` in Vercel, and configure error alerts.
 - Configure a sender that can reach arbitrary users for password reset and email verification: verify a domain in Resend, or create a free Brevo account and verify a single sender address, then set the env vars above and redeploy. The Resend key currently held is restricted/send-only and has no verified domain.
