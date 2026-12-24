@@ -1,11 +1,16 @@
 import type { Metadata } from 'next';
+import Link from 'next/link';
 import { AppShell } from '@/components/shell';
+import { revokeOtherSessionsAction, revokeSessionAction } from '@/lib/actions';
 import { requireUser } from '@/lib/auth';
-import { queryOne } from '@/lib/db';
+import { query, queryOne } from '@/lib/db';
+import { describeUserAgent, formatSessionTime } from '@/lib/device';
 import { isEmailConfigured } from '@/lib/email';
 import { fmtDate } from '@/lib/format';
+import { BeginTotpForm } from './begin-totp-form';
 import { ChangePasswordForm } from './change-password-form';
 import { DeleteAccountForm } from './delete-form';
+import { DisableTotpForm } from './disable-totp-form';
 import { ResendVerificationForm } from './resend-verification-form';
 
 export const metadata: Metadata = {
@@ -13,18 +18,62 @@ export const metadata: Metadata = {
   robots: { index: false, follow: false },
 };
 
-export default async function SettingsPage() {
+type SessionRow = {
+  id: string;
+  user_agent: string | null;
+  last_seen_at: Date | null;
+  created_at: Date;
+  active_now: boolean;
+};
+
+export default async function SettingsPage({
+  searchParams,
+}: {
+  searchParams: Promise<{ twofa?: string; session?: string }>;
+}) {
   const user = await requireUser();
   const emailConfigured = isEmailConfigured();
-  const info = await queryOne<{ created_at: string | Date; sessions: number; logs: number }>(
-    `SELECT u.created_at,
-       (SELECT count(*)::int FROM workout_sessions s WHERE s.athlete_id = u.id) AS sessions,
-       (SELECT count(*)::int FROM set_logs l
-          JOIN workout_sessions s ON s.id = l.session_id
-         WHERE s.athlete_id = u.id) AS logs
-     FROM users u WHERE u.id = $1`,
-    [user.id],
-  );
+  const { twofa, session } = await searchParams;
+  const [info, security, sessions] = await Promise.all([
+    queryOne<{ created_at: string | Date; sessions: number; logs: number }>(
+      `SELECT u.created_at,
+         (SELECT count(*)::int FROM workout_sessions s WHERE s.athlete_id = u.id) AS sessions,
+         (SELECT count(*)::int FROM set_logs l
+            JOIN workout_sessions s ON s.id = l.session_id
+           WHERE s.athlete_id = u.id) AS logs
+       FROM users u WHERE u.id = $1`,
+      [user.id],
+    ),
+    queryOne<{ active_sessions: number; recovery_codes_left: number; pending_totp: boolean }>(
+      `SELECT
+         (SELECT count(*)::int FROM sessions_auth s WHERE s.user_id = u.id AND s.expires_at > now()) AS active_sessions,
+         (SELECT count(*)::int FROM recovery_codes r WHERE r.user_id = u.id AND r.used_at IS NULL) AS recovery_codes_left,
+         (u.totp_pending_secret IS NOT NULL AND u.totp_pending_expires_at > now()) AS pending_totp
+       FROM users u WHERE u.id = $1`,
+      [user.id],
+    ),
+    query<SessionRow>(
+      `SELECT id, user_agent, last_seen_at, created_at,
+         (last_seen_at IS NOT NULL AND last_seen_at > now() - interval '5 minutes') AS active_now
+       FROM sessions_auth
+       WHERE user_id = $1 AND expires_at > now()
+       ORDER BY (id = $2) DESC, COALESCE(last_seen_at, created_at) DESC
+       LIMIT 20`,
+      [user.id, user.sessionId],
+    ),
+  ]);
+  const activeSessions = security?.active_sessions ?? sessions.length;
+  const recoveryCodesLeft = security?.recovery_codes_left ?? 0;
+  const statusMessage =
+    twofa === 'enabled'
+      ? 'Two-factor authentication enabled. Save your recovery codes.'
+      : twofa === 'disabled'
+        ? 'Two-factor authentication disabled. Recovery codes were deleted.'
+        : session === 'revoked'
+          ? 'Session revoked.'
+          : session === 'others'
+            ? 'Other sessions were signed out.'
+            : null;
 
   return (
     <AppShell active="/settings">
@@ -32,6 +81,10 @@ export default async function SettingsPage() {
         <span>Settings · Account</span>
         <span>Signed in as {user.email}</span>
       </div>
+
+      {statusMessage && (
+        <div className="banner-ok" role="status" style={{ marginBottom: 20 }}>{statusMessage}</div>
+      )}
 
       <div className="page-head">
         <div>
@@ -96,6 +149,86 @@ export default async function SettingsPage() {
           stays signed in; every other session and outstanding reset links are revoked.
         </p>
         <ChangePasswordForm />
+      </section>
+
+      <section className="sec" aria-labelledby="twofa-title">
+        <div className="sec-head">
+          <h2 id="twofa-title" className="sec-title">Two-factor authentication</h2>
+          <span className="sec-meta">{user.totpEnabled ? 'Enabled · authenticator app' : 'Optional · TOTP app'}</span>
+        </div>
+        <p className="page-sub" style={{ marginTop: 14 }}>
+          Add a 6-digit code from an authenticator app at sign-in. Recovery codes
+          restore access if you lose the device.
+        </p>
+        {user.totpEnabled ? (
+          <>
+            <p className="hint" style={{ marginTop: 14 }}>
+              {recoveryCodesLeft > 0
+                ? `${recoveryCodesLeft} of 8 recovery ${recoveryCodesLeft === 1 ? 'code' : 'codes'} remaining.`
+                : 'No recovery codes remaining. Disable and re-enable two-factor authentication to generate a new set.'}
+            </p>
+            <DisableTotpForm />
+          </>
+        ) : security?.pending_totp ? (
+          <>
+            <p className="hint" style={{ marginTop: 14 }}>Setup is in progress and expires within 10 minutes.</p>
+            <div className="row" style={{ marginTop: 16, flexWrap: 'wrap' }}>
+              <Link href="/settings/2fa" className="btn btn-primary">Finish setup</Link>
+            </div>
+          </>
+        ) : (
+          <BeginTotpForm />
+        )}
+      </section>
+
+      <section className="sec" aria-labelledby="sessions-title">
+        <div className="sec-head">
+          <h2 id="sessions-title" className="sec-title">Active sessions</h2>
+          <span className="sec-meta">
+            {activeSessions} {activeSessions === 1 ? 'device' : 'devices'}
+          </span>
+        </div>
+        <p className="page-sub" style={{ marginTop: 14 }}>
+          Browsers signed in to your account. Revoking a session signs that browser
+          out immediately; changing your password signs out every other device.
+        </p>
+        <ul className="session-list">
+          {sessions.map((s) => {
+            const current = s.id === user.sessionId;
+            const activity = s.active_now
+              ? 'Active now'
+              : `Last active ${formatSessionTime(s.last_seen_at ?? s.created_at)}`;
+            return (
+              <li className="session-row" key={s.id} data-session-id={s.id}>
+                <div className="session-info">
+                  <div className="session-device">
+                    {describeUserAgent(s.user_agent)}
+                    {current && <span className="session-current">This device</span>}
+                  </div>
+                  <div className="session-meta">
+                    {activity} · Signed in {formatSessionTime(s.created_at)}
+                  </div>
+                </div>
+                <form action={revokeSessionAction}>
+                  <input type="hidden" name="sessionId" value={s.id} />
+                  <button type="submit" className={current ? 'btn btn-ghost btn-sm' : 'btn btn-danger btn-sm'}>
+                    {current ? 'Sign out' : 'Revoke'}
+                  </button>
+                </form>
+              </li>
+            );
+          })}
+        </ul>
+        {activeSessions > sessions.length && (
+          <p className="hint" style={{ marginTop: 12 }}>
+            Showing the {sessions.length} most recent sessions of {activeSessions} active.
+          </p>
+        )}
+        {activeSessions > 1 && (
+          <form action={revokeOtherSessionsAction} style={{ marginTop: 16 }}>
+            <button type="submit" className="btn">Sign out other devices</button>
+          </form>
+        )}
       </section>
 
       <section className="sec" aria-labelledby="data-title">

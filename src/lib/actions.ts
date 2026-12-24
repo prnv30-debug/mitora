@@ -5,13 +5,24 @@ import { revalidatePath } from 'next/cache';
 import { z } from 'zod';
 import { query, queryOne, queryRun, withTx, uid, todayDate, inviteCode } from './db';
 import {
+  clearTwoFactorChallenge,
+  createTwoFactorChallenge,
   destroySession,
-  replaceSession,
   getAuthUser,
+  getTwoFactorChallenge,
+  replaceSession,
   hashPassword,
   verifyPassword,
   DUMMY_PASSWORD_HASH,
+  TWO_FACTOR_MAX_ATTEMPTS,
 } from './auth';
+import {
+  generateRecoveryCodes,
+  generateTotpSecret,
+  hashRecoveryCode,
+  normalizeRecoveryCode,
+  verifyTotpCode,
+} from './totp';
 import { ensureBuiltinExercises, createPersonalWorkspace } from './seed';
 import { computeProgression, roundLoad } from './engine/progression';
 import { clientIp, rateLimitDb } from './rate-limit';
@@ -23,7 +34,12 @@ import {
   sendVerificationEmail,
 } from './email-auth';
 
-export type ActionState = { error?: string; ok?: boolean; message?: string };
+export type ActionState = {
+  error?: string;
+  ok?: boolean;
+  message?: string;
+  recoveryCodes?: string[];
+};
 
 const emailSchema = z
   .string()
@@ -206,13 +222,15 @@ export async function resetPasswordAction(_prev: ActionState, formData: FormData
     const updated = await client.query(
       `UPDATE users
        SET password_hash = $1, email_verified_at = COALESCE(email_verified_at, now()),
-           email_verification_required = false
+           email_verification_required = false,
+           totp_pending_secret = NULL, totp_pending_expires_at = NULL
        WHERE id = $2`,
       [passwordHash, userId],
     );
     if (updated.rowCount !== 1) return false;
     await client.query('DELETE FROM sessions_auth WHERE user_id = $1', [userId]);
     await client.query('DELETE FROM auth_tokens WHERE user_id = $1', [userId]);
+    await client.query('DELETE FROM two_factor_challenges WHERE user_id = $1', [userId]);
     return true;
   });
   if (!consumed) return { error: INVALID_RESET_LINK };
@@ -311,12 +329,15 @@ export async function changePasswordAction(_prev: ActionState, formData: FormDat
   const passwordHash = await hashPassword(passParsed.data);
   const changed = await withTx(async (client) => {
     const updated = await client.query(
-      'UPDATE users SET password_hash = $1 WHERE id = $2 AND password_hash = $3',
+      `UPDATE users
+       SET password_hash = $1, totp_pending_secret = NULL, totp_pending_expires_at = NULL
+       WHERE id = $2 AND password_hash = $3`,
       [passwordHash, user.id, row.password_hash],
     );
     if (updated.rowCount !== 1) return false;
     await client.query('DELETE FROM sessions_auth WHERE user_id = $1', [user.id]);
     await client.query('DELETE FROM auth_tokens WHERE user_id = $1', [user.id]);
+    await client.query('DELETE FROM two_factor_challenges WHERE user_id = $1', [user.id]);
     return true;
   });
   if (!changed) return { error: 'Your password changed elsewhere. Try again.' };
@@ -341,13 +362,18 @@ export async function loginAction(_prev: ActionState, formData: FormData): Promi
     return { error: `Too many attempts. Try again in ${Math.max(1, Math.ceil(wait / 60))} min.` };
   }
 
-  const row = await queryOne<{ id: string; password_hash: string }>(
-    'SELECT id, password_hash FROM users WHERE email = $1',
+  const row = await queryOne<{ id: string; password_hash: string; totp_enabled: boolean }>(
+    `SELECT id, password_hash, (totp_enabled_at IS NOT NULL) AS totp_enabled
+     FROM users WHERE email = $1`,
     [email],
   );
   const okPassword = await verifyPassword(password, row?.password_hash ?? DUMMY_PASSWORD_HASH);
   if (!row || !okPassword) {
     return { error: 'Invalid email or password.' };
+  }
+  if (row.totp_enabled) {
+    await createTwoFactorChallenge(row.id);
+    redirect('/login/2fa');
   }
   await replaceSession(row.id);
   redirect('/today');
@@ -356,6 +382,318 @@ export async function loginAction(_prev: ActionState, formData: FormData): Promi
 export async function logoutAction() {
   await destroySession();
   redirect('/login');
+}
+
+export async function beginTotpSetupAction(_prev: ActionState, formData: FormData): Promise<ActionState> {
+  const user = await getAuthUser();
+  if (!user) redirect('/login');
+  if (user.totpEnabled) return { error: 'Two-factor authentication is already enabled.' };
+  const rl = await rateLimitDb(`twofa-setup:${user.id}`, 10, 60 * 60);
+  if (!rl.ok) {
+    return { error: `Too many two-factor setup attempts. Try again in ${Math.max(1, Math.ceil(rl.retryInSec / 60))} min.` };
+  }
+  const passwordParsed = loginPasswordSchema.safeParse(String(formData.get('currentPassword') ?? ''));
+  if (!passwordParsed.success) return { error: 'Current password is incorrect.' };
+  const row = await queryOne<{ password_hash: string }>(
+    'SELECT password_hash FROM users WHERE id = $1',
+    [user.id],
+  );
+  const ok = row ? await verifyPassword(passwordParsed.data, row.password_hash) : false;
+  if (!ok) return { error: 'Current password is incorrect.' };
+
+  const secret = generateTotpSecret();
+  await queryRun(
+    `UPDATE users
+     SET totp_pending_secret = $1, totp_pending_expires_at = now() + interval '10 minutes'
+     WHERE id = $2 AND totp_enabled_at IS NULL`,
+    [secret, user.id],
+  );
+  redirect('/settings/2fa');
+}
+
+export async function enableTotpAction(_prev: ActionState, formData: FormData): Promise<ActionState> {
+  const user = await getAuthUser();
+  if (!user) redirect('/login');
+  if (user.totpEnabled) return { error: 'Two-factor authentication is already enabled.' };
+  const rl = await rateLimitDb(`twofa-enable:${user.id}`, 10, 10 * 60);
+  if (!rl.ok) {
+    return { error: `Too many attempts. Try again in ${Math.max(1, Math.ceil(rl.retryInSec / 60))} min.` };
+  }
+  const code = String(formData.get('code') ?? '').trim();
+  if (!/^\d{6}$/.test(code)) {
+    return { error: 'Enter the 6-digit code from your authenticator app.' };
+  }
+  const row = await queryOne<{
+    totp_pending_secret: string | null;
+    totp_pending_expires_at: Date | null;
+    totp_enabled_at: Date | null;
+  }>(
+    `SELECT totp_pending_secret, totp_pending_expires_at, totp_enabled_at
+     FROM users WHERE id = $1`,
+    [user.id],
+  );
+  if (row?.totp_enabled_at) return { error: 'Two-factor authentication is already enabled.' };
+  if (
+    !row?.totp_pending_secret ||
+    !row.totp_pending_expires_at ||
+    new Date(row.totp_pending_expires_at).getTime() <= Date.now()
+  ) {
+    return { error: 'Setup expired. Start two-factor setup again from Settings.' };
+  }
+  if (verifyTotpCode(row.totp_pending_secret, code) === null) {
+    return { error: 'That code is not valid. Check your device time and try again.' };
+  }
+
+  const recoveryCodes = generateRecoveryCodes(8);
+  const hashes = recoveryCodes.map(hashRecoveryCode);
+  const enabled = await withTx(async (client) => {
+    const updated = await client.query(
+      `UPDATE users
+       SET totp_secret = totp_pending_secret, totp_enabled_at = now(), totp_last_used_step = NULL,
+           totp_pending_secret = NULL, totp_pending_expires_at = NULL
+       WHERE id = $1 AND totp_enabled_at IS NULL AND totp_pending_secret = $2
+         AND totp_pending_expires_at > now()`,
+      [user.id, row.totp_pending_secret],
+    );
+    if (updated.rowCount !== 1) return false;
+    await client.query('DELETE FROM recovery_codes WHERE user_id = $1', [user.id]);
+    for (const hash of hashes) {
+      await client.query(
+        'INSERT INTO recovery_codes (id, user_id, code_hash) VALUES ($1, $2, $3)',
+        [uid('rc'), user.id, hash],
+      );
+    }
+    await client.query('DELETE FROM two_factor_challenges WHERE user_id = $1', [user.id]);
+    return true;
+  });
+  if (!enabled) return { error: 'Setup could not be completed. Start again from Settings.' };
+
+  revalidatePath('/settings');
+  revalidatePath('/settings/2fa');
+  return {
+    ok: true,
+    message: 'Two-factor authentication enabled. Save these recovery codes now — they will not be shown again.',
+    recoveryCodes,
+  };
+}
+
+export async function disableTotpAction(_prev: ActionState, formData: FormData): Promise<ActionState> {
+  const user = await getAuthUser();
+  if (!user) redirect('/login');
+  if (!user.totpEnabled) return { error: 'Two-factor authentication is not enabled.' };
+  const rl = await rateLimitDb(`twofa-disable:${user.id}`, 10, 60 * 60);
+  if (!rl.ok) {
+    return { error: `Too many attempts. Try again in ${Math.max(1, Math.ceil(rl.retryInSec / 60))} min.` };
+  }
+  const passwordParsed = loginPasswordSchema.safeParse(String(formData.get('currentPassword') ?? ''));
+  if (!passwordParsed.success) return { error: 'Current password is incorrect.' };
+  const codeRaw = String(formData.get('code') ?? '').trim();
+  if (!codeRaw || codeRaw.length > 24) {
+    return { error: 'Enter a current authenticator or recovery code.' };
+  }
+  const isTotp = /^\d{6}$/.test(codeRaw);
+  const recovery = isTotp ? null : normalizeRecoveryCode(codeRaw);
+  if (!isTotp && !recovery) return { error: 'Enter a 6-digit code or a recovery code.' };
+
+  const passwordRow = await queryOne<{ password_hash: string }>(
+    'SELECT password_hash FROM users WHERE id = $1',
+    [user.id],
+  );
+  const ok = passwordRow ? await verifyPassword(passwordParsed.data, passwordRow.password_hash) : false;
+  if (!ok) return { error: 'Current password is incorrect.' };
+
+  const disabled = await withTx(async (client) => {
+    const locked = await client.query<{ totp_secret: string | null; totp_last_used_step: string | null }>(
+      `SELECT totp_secret, totp_last_used_step FROM users
+       WHERE id = $1 AND totp_enabled_at IS NOT NULL FOR UPDATE`,
+      [user.id],
+    );
+    const row = locked.rows[0];
+    if (!row?.totp_secret) return false;
+    if (isTotp) {
+      const afterStep = row.totp_last_used_step == null ? null : Number(row.totp_last_used_step);
+      if (verifyTotpCode(row.totp_secret, codeRaw, { afterStep }) === null) return false;
+    } else {
+      const used = await client.query(
+        `UPDATE recovery_codes SET used_at = now()
+         WHERE user_id = $1 AND code_hash = $2 AND used_at IS NULL RETURNING id`,
+        [user.id, hashRecoveryCode(recovery!)],
+      );
+      if (used.rowCount !== 1) return false;
+    }
+    const updated = await client.query(
+      `UPDATE users
+       SET totp_secret = NULL, totp_enabled_at = NULL, totp_last_used_step = NULL,
+           totp_pending_secret = NULL, totp_pending_expires_at = NULL
+       WHERE id = $1`,
+      [user.id],
+    );
+    if (updated.rowCount !== 1) throw new Error('two-factor disable update failed');
+    await client.query('DELETE FROM recovery_codes WHERE user_id = $1', [user.id]);
+    await client.query('DELETE FROM two_factor_challenges WHERE user_id = $1', [user.id]);
+    return true;
+  });
+  if (!disabled) return { error: 'Invalid authenticator or recovery code.' };
+
+  await clearTwoFactorChallenge();
+  revalidatePath('/settings');
+  redirect('/settings?twofa=disabled');
+}
+
+type ChallengeVerifyResult =
+  | { status: 'ok'; userId: string }
+  | { status: 'expired' }
+  | { status: 'exhausted' }
+  | { status: 'invalid'; attemptsLeft: number };
+
+export async function verifyTwoFactorLoginAction(_prev: ActionState, formData: FormData): Promise<ActionState> {
+  const challenge = await getTwoFactorChallenge();
+  if (!challenge) {
+    await clearTwoFactorChallenge();
+    redirect('/login?twofa=expired');
+  }
+  const ip = await clientIp();
+  const byAccount = await rateLimitDb(`twofa-verify:${challenge.userId}`, 20, 10 * 60);
+  const byIp = await rateLimitDb(`twofa-verify-ip:${ip}`, 40, 10 * 60);
+  if (!byAccount.ok || !byIp.ok) {
+    const wait = Math.max(byAccount.ok ? 0 : byAccount.retryInSec, byIp.ok ? 0 : byIp.retryInSec);
+    return { error: `Too many attempts. Try again in ${Math.max(1, Math.ceil(wait / 60))} min.` };
+  }
+
+  const raw = String(formData.get('code') ?? '').trim();
+  let kind: 'totp' | 'recovery' | null = null;
+  let normalizedRecovery = '';
+  if (/^\d{6}$/.test(raw)) {
+    kind = 'totp';
+  } else if (raw.length <= 24) {
+    const normalized = normalizeRecoveryCode(raw);
+    if (normalized) {
+      kind = 'recovery';
+      normalizedRecovery = normalized;
+    }
+  }
+
+  let result: ChallengeVerifyResult;
+  try {
+    result = await withTx<ChallengeVerifyResult>(async (client) => {
+      const userResult = await client.query<{
+        totp_secret: string | null;
+        totp_last_used_step: string | null;
+        totp_enabled: boolean;
+      }>(
+        `SELECT totp_secret, totp_last_used_step, (totp_enabled_at IS NOT NULL) AS totp_enabled
+         FROM users WHERE id = $1 FOR UPDATE`,
+        [challenge.userId],
+      );
+      const userRow = userResult.rows[0];
+      const challengeResult = await client.query<{
+        user_id: string;
+        attempts: number;
+        expires_at: Date;
+      }>(
+        'SELECT user_id, attempts, expires_at FROM two_factor_challenges WHERE id = $1 FOR UPDATE',
+        [challenge.id],
+      );
+      const challengeRow = challengeResult.rows[0];
+      if (
+        !challengeRow ||
+        challengeRow.user_id !== challenge.userId ||
+        new Date(challengeRow.expires_at).getTime() <= Date.now() ||
+        challengeRow.attempts >= TWO_FACTOR_MAX_ATTEMPTS
+      ) {
+        await client.query('DELETE FROM two_factor_challenges WHERE id = $1', [challenge.id]);
+        return { status: 'expired' };
+      }
+
+      let valid = false;
+      let usedStep: number | null = null;
+      if (kind && userRow?.totp_enabled && userRow.totp_secret) {
+        if (kind === 'totp') {
+          const afterStep = userRow.totp_last_used_step == null ? null : Number(userRow.totp_last_used_step);
+          usedStep = verifyTotpCode(userRow.totp_secret, raw, { afterStep });
+          valid = usedStep !== null;
+        } else {
+          const used = await client.query(
+            `UPDATE recovery_codes SET used_at = now()
+             WHERE user_id = $1 AND code_hash = $2 AND used_at IS NULL RETURNING id`,
+            [challenge.userId, hashRecoveryCode(normalizedRecovery)],
+          );
+          valid = used.rowCount === 1;
+        }
+      }
+
+      if (!valid) {
+        const bumped = await client.query<{ attempts: number }>(
+          'UPDATE two_factor_challenges SET attempts = attempts + 1 WHERE id = $1 RETURNING attempts',
+          [challenge.id],
+        );
+        const attempts = bumped.rows[0]?.attempts ?? TWO_FACTOR_MAX_ATTEMPTS;
+        if (attempts >= TWO_FACTOR_MAX_ATTEMPTS) {
+          await client.query('DELETE FROM two_factor_challenges WHERE id = $1', [challenge.id]);
+          return { status: 'exhausted' };
+        }
+        return { status: 'invalid', attemptsLeft: TWO_FACTOR_MAX_ATTEMPTS - attempts };
+      }
+
+      if (kind === 'totp' && usedStep !== null) {
+        const advanced = await client.query(
+          `UPDATE users SET totp_last_used_step = $2
+           WHERE id = $1 AND (totp_last_used_step IS NULL OR totp_last_used_step < $2)
+           RETURNING id`,
+          [challenge.userId, usedStep],
+        );
+        if (advanced.rowCount !== 1) throw new Error('two-factor step update failed');
+      }
+      const consumed = await client.query(
+        'DELETE FROM two_factor_challenges WHERE id = $1 RETURNING id',
+        [challenge.id],
+      );
+      if (consumed.rowCount !== 1) throw new Error('two-factor challenge consume failed');
+      return { status: 'ok', userId: challenge.userId };
+    });
+  } catch (err) {
+    console.error('[auth] two-factor verification failed', err);
+    return { error: 'We could not verify that code. Try again.' };
+  }
+
+  if (result.status === 'invalid') {
+    const base = kind ? 'Invalid verification code or recovery code.' : 'Enter a 6-digit code or a recovery code.';
+    return { error: `${base} ${result.attemptsLeft} ${result.attemptsLeft === 1 ? 'attempt' : 'attempts'} left.` };
+  }
+  if (result.status === 'exhausted') {
+    await clearTwoFactorChallenge();
+    redirect('/login?twofa=exhausted');
+  }
+  if (result.status === 'expired') {
+    await clearTwoFactorChallenge();
+    redirect('/login?twofa=expired');
+  }
+
+  await clearTwoFactorChallenge();
+  await replaceSession(result.userId);
+  redirect('/today');
+}
+
+export async function revokeSessionAction(formData: FormData): Promise<void> {
+  const user = await getAuthUser();
+  if (!user) redirect('/login');
+  const sessionId = String(formData.get('sessionId') ?? '');
+  if (!sessionId || sessionId.length > 100) redirect('/settings');
+  if (sessionId === user.sessionId) {
+    await destroySession();
+    redirect('/login');
+  }
+  await queryRun('DELETE FROM sessions_auth WHERE id = $1 AND user_id = $2', [sessionId, user.id]);
+  revalidatePath('/settings');
+  redirect('/settings?session=revoked');
+}
+
+export async function revokeOtherSessionsAction(): Promise<void> {
+  const user = await getAuthUser();
+  if (!user) redirect('/login');
+  await queryRun('DELETE FROM sessions_auth WHERE user_id = $1 AND id <> $2', [user.id, user.sessionId]);
+  revalidatePath('/settings');
+  redirect('/settings?session=others');
 }
 
 export async function createWorkspaceAction(_prev: ActionState, formData: FormData): Promise<ActionState> {
