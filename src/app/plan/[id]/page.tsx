@@ -2,9 +2,9 @@ import { notFound } from 'next/navigation';
 import Link from 'next/link';
 import { AppShell } from '@/components/shell';
 import { requireUser } from '@/lib/auth';
-import { getMesocycle, getDays, getPrescriptionsForMeso, getWorkspacesForUser, getAssignmentsForMesocycle, getWorkspaceMembers } from '@/lib/queries';
-import { fmtKg, muscleLabel } from '@/lib/format';
-import { AssignForm } from './assign-form';
+import { getMesocycle, getDays, getPrescriptionsForMeso, getWorkspacesForUser, getAssignmentsForAthleteInWorkspace } from '@/lib/queries';
+import { fmtKg, fmtDate, muscleLabel } from '@/lib/format';
+import { ActivatePlanForm } from './activate-form';
 import { duplicateMesocycleAction } from '@/lib/actions';
 
 const MEV = 8;
@@ -16,14 +16,14 @@ export default async function MesocyclePage({ params }: { params: Promise<{ id: 
   const { id } = await params;
   const [meso, workspaces] = await Promise.all([getMesocycle(id), getWorkspacesForUser(user.id)]);
   if (!meso) notFound();
-  const ws = workspaces.find((w) => w.id === String(meso.workspace_id));
+  const ws = workspaces.find((w) => w.id === String(meso.workspace_id) && w.role === 'coach');
   if (!ws) notFound();
-  const [days, rxs, assignments, members] = await Promise.all([
+  const [days, rxs, allAssignments] = await Promise.all([
     getDays(id),
     getPrescriptionsForMeso(id),
-    getAssignmentsForMesocycle(id),
-    getWorkspaceMembers(ws.id),
+    getAssignmentsForAthleteInWorkspace(user.id, ws.id),
   ]);
+  const assignments = allAssignments.filter((a) => a.mesocycle_id === id);
   const volumeMap = new Map<string, number>();
   for (const rx of rxs) {
     for (const muscle of rx.primary_muscles) {
@@ -71,15 +71,13 @@ export default async function MesocyclePage({ params }: { params: Promise<{ id: 
             {rirPlan.join(' → ') || '—'}
             <span className="dim" style={{ fontSize: 11 }}> + DL</span>
           </span>
-          {ws.role === 'coach' && (
-            <div className="row" style={{ gap: 8 }}>
-              <Link href={`/plan/${id}/edit`} className="btn btn-sm">Edit block</Link>
-              <form action={duplicateMesocycleAction}>
-                <input type="hidden" name="blockId" value={id} />
-                <button type="submit" className="btn btn-sm">Duplicate block</button>
-              </form>
-            </div>
-          )}
+          <div className="row" style={{ gap: 8 }}>
+            <Link href={`/plan/${id}/edit`} className="btn btn-sm">Edit block</Link>
+            <form action={duplicateMesocycleAction}>
+              <input type="hidden" name="blockId" value={id} />
+              <button type="submit" className="btn btn-sm">Duplicate block</button>
+            </form>
+          </div>
         </div>
       </div>
 
@@ -190,22 +188,22 @@ export default async function MesocyclePage({ params }: { params: Promise<{ id: 
 
           <div className="panel" style={{ marginTop: 30 }}>
             <div className="panel-head">
-              <h2 className="panel-title">Assign</h2>
+              <h2 className="panel-title">Activate plan</h2>
               <span className="panel-sub">One active block</span>
             </div>
             <div className="panel-body">
-              {ws.role === 'coach' ? (
-                <AssignForm mesocycleId={id} members={members} />
-              ) : (
-                <p className="hint">Only workspace coaches can assign blocks.</p>
-              )}
+              <p className="hint" style={{ marginBottom: 14 }}>
+                Activating this block puts its next workout on Today. Any other
+                active block is retired.
+              </p>
+              <ActivatePlanForm mesocycleId={id} />
               {assignments.length > 0 && (
                 <div style={{ marginTop: 18, borderTop: '1px solid var(--line)', paddingTop: 14 }}>
-                  <div className="eyebrow" style={{ marginBottom: 8 }}>Current</div>
+                  <div className="eyebrow" style={{ marginBottom: 8 }}>History</div>
                   <div className="stack-sm">
                     {assignments.map((a) => (
                       <div key={a.id} className="row-between" style={{ fontSize: 13 }}>
-                        <span>{a.athlete_name}</span>
+                        <span className="mono">{fmtDate(a.start_date)}</span>
                         {a.active ? <span className="chip chip-volt">Active</span> : <span className="chip">Retired</span>}
                       </div>
                     ))}

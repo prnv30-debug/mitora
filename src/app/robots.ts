@@ -12,7 +12,6 @@ export default function robots(): MetadataRoute.Robots {
           '/today',
           '/plan',
           '/progress',
-          '/coach',
           '/workout/',
           '/settings',
           '/forgot-password',

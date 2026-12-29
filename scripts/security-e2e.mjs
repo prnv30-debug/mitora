@@ -222,7 +222,7 @@ try {
   ok('new account starts with zero set logs', freshA?.logs === 0, JSON.stringify(freshA));
   ok('new account starts with no plan assignment', freshA?.assignments === 0, JSON.stringify(freshA));
   ok('new account starts with no plan blocks', freshA?.plans === 0, JSON.stringify(freshA));
-  ok('new account owns a personal coach workspace', freshA?.coach_memberships === 1, JSON.stringify(freshA));
+  ok('new account owns a personal workspace', freshA?.coach_memberships === 1, JSON.stringify(freshA));
   r = await A.req('/today');
   ok('fresh account today shows log-first start workout', r.status === 200 && plainText(r.text).includes('Start workout') && plainText(r.text).includes('What are we lifting today?') && !plainText(r.text).includes('Optional plan'), `status ${r.status}`);
   ok('fresh account today promotes plans as optional', plainText(r.text).includes('Want structure?') && plainText(r.text).includes('Build a plan'));
@@ -338,14 +338,14 @@ try {
     ok('race session can still be discarded', liveAfterDiscard === 0, `${r.status} ${r.location} live=${liveAfterDiscard}`);
   }
 
-  // --- Coach builds a plan block through the builder ---
+  // --- User builds a plan block through the builder ---
   const builtA = await buildBlock(A, wsA, 'Sec Plan', bench.id);
   const blockId = builtA.id;
-  ok('coach can build a plan block through the builder', !!blockId, `${builtA.r.status} ${builtA.r.location} ${builtA.r.text.slice(0, 160)}`);
+  ok('user can build a plan block through the builder', !!blockId, `${builtA.r.status} ${builtA.r.location} ${builtA.r.text.slice(0, 160)}`);
   r = await A.req(`/plan/${blockId}`);
-  ok('coach plan page shows AssignForm', r.status === 200 && r.text.includes('Assign mesocycle') && r.text.includes('name="mesocycleId"'), `status ${r.status}`);
-  r = await submit(A, `/plan/${blockId}`, 'name="mesocycleId"', { athleteId: idA, startDate: TODAY });
-  ok('coach can self-assign a plan as optional', r.text.includes('"ok":true') || r.text.includes('Assigned.'), `${r.status} ${r.text.slice(0, 160)}`);
+  ok('block page shows activate plan form', r.status === 200 && plainText(r.text).includes('Activate plan') && r.text.includes('name="mesocycleId"'), `status ${r.status}`);
+  r = await submit(A, `/plan/${blockId}`, 'name="mesocycleId"', { startDate: TODAY });
+  ok('user can activate a plan as optional', r.text.includes('"ok":true') || r.text.includes('Plan activated.'), `${r.status} ${r.text.slice(0, 160)}`);
   const asgnA = (await db.query(`SELECT a.id FROM assignments a JOIN mesocycles m ON m.id = a.mesocycle_id WHERE m.workspace_id = $1 AND a.athlete_id = $2 AND a.active ORDER BY a.created_at DESC LIMIT 1`, [wsA, idA])).rows[0];
   r = await A.req('/today');
   ok('today keeps freeform start while surfacing optional plan', r.status === 200 && plainText(r.text).includes('Optional plan') && plainText(r.text).includes('Start planned session') && plainText(r.text).includes('Start workout'), `status ${r.status}`);
@@ -359,15 +359,9 @@ try {
   await db.query('UPDATE assignments SET start_date = $1 WHERE id = $2', [TODAY, asgnA.id]);
 
   r = await A.req('/coach');
-  const inviteCode = /<div class="invite-code">([^<]+)<\/div>/.exec(r.text)?.[1] ?? '';
-  const invitesEnabled = r.text.includes('name="inviteCode"');
-  if (invitesEnabled) {
-    ok('invite code is 12 lowercase alnum chars', /^[a-z0-9]{12}$/.test(inviteCode), inviteCode);
-  } else {
-    const storedCode = (await db.query('SELECT invite_code FROM workspaces WHERE id = $1', [wsA])).rows[0]?.invite_code ?? '';
-    ok('coach page hides the stored invite code while invites are disabled', /^[a-z0-9]{12}$/.test(storedCode) && !r.text.includes(storedCode) && inviteCode === '', storedCode);
-  }
-  ok('coach roster shows emails', r.text.includes('<th>Email</th>'));
+  ok('coach route is removed', r.status === 404, `status ${r.status}`);
+  r = await A.req('/today');
+  ok('navigation has no Coach link', r.status === 200 && !r.text.includes('href="/coach"') && !plainText(r.text).includes('Coach'), `status ${r.status}`);
 
   // --- Login enumeration + rate limit ---
   const attacker = new Client('10.99.0.2');
@@ -419,72 +413,42 @@ try {
   r = await B.req('/settings');
   ok('second user settings only shows their own account', r.status === 200 && r.text.includes(EMAIL_B) && !r.text.includes(EMAIL_A), `status ${r.status}`);
 
-  // --- Athlete C joins A's workspace ---
+  // --- Third user gets a separate solo workspace ---
   C = new Client('10.99.0.5');
   r = await submit(C, '/register', 0, { name: 'Sec C', email: EMAIL_C, password: PASS });
   ok('third user registered', r.status === 303, `${r.status}`);
   const rowC = await db.query('SELECT id FROM users WHERE email = $1', [EMAIL_C]);
   const idC = rowC.rows[0].id;
-  if (invitesEnabled) {
-    r = await submit(C, '/coach', 'name="inviteCode"', { inviteCode });
-    ok('athlete joins workspace with invite code', r.status === 303 && r.location.includes('/today'), `${r.status} ${r.location}`);
-    const mem = await db.query('SELECT role FROM memberships WHERE workspace_id = $1 AND user_id = $2', [wsA, idC]);
-    ok('joined member has athlete role', mem.rows[0]?.role === 'athlete', JSON.stringify(mem.rows));
-    r = await submit(C, '/coach', 'name="inviteCode"', { inviteCode });
-    const memCount = (await db.query('SELECT count(*)::int AS n FROM memberships WHERE workspace_id = $1 AND user_id = $2', [wsA, idC])).rows[0].n;
-    ok('reusing an invite code keeps one membership', r.status === 303 && memCount === 1, `${r.status} count=${memCount}`);
-  } else {
-    r = await C.req('/coach');
-    ok('join form and invite code are hidden while invites are disabled', r.status === 200 && !r.text.includes('name="inviteCode"') && !r.text.includes('invite-code'), `status ${r.status}`);
-    await db.query(
-      "INSERT INTO memberships (id,workspace_id,user_id,role) VALUES ($1,$2,$3,'athlete')",
-      [`mem-${RUN}-c`, wsA, idC],
-    );
-    const mem = await db.query('SELECT role FROM memberships WHERE workspace_id = $1 AND user_id = $2', [wsA, idC]);
-    ok('joined member has athlete role', mem.rows[0]?.role === 'athlete', JSON.stringify(mem.rows));
-  }
-
-  // --- Athlete can view block but cannot assign or build ---
-  r = await C.req(`/plan/${blockId}`);
-  ok('athlete member can view workspace block', r.status === 200);
-  ok('athlete does not get AssignForm', r.text.includes('Only workspace coaches can assign blocks.') && !r.text.includes('name="mesocycleId"'), r.text.slice(0, 200));
-  ok('athlete block view hides other member emails', !r.text.includes(EMAIL_A) && !r.text.includes(EMAIL_B), r.text.slice(0, 200));
   r = await C.req('/coach');
-  ok('joined user keeps personal workspace access', r.status === 200 && decode(r.text).includes("Sec C's Training") && !r.text.includes(EMAIL_A) && !r.text.includes(EMAIL_B), `status ${r.status}`);
-  ok('coach page lists joined team in workspace switcher', r.text.includes(`/coach?workspace=${wsA}`), `href for ${wsA} missing`);
-  r = await C.req(`/coach?workspace=${wsA}`);
-  ok('workspace query opens joined team roster for athlete', r.status === 200 && plainText(r.text).includes("Sec A's Training") && plainText(r.text).includes('The team.') && !r.text.includes(EMAIL_A) && !r.text.includes(EMAIL_B), `status ${r.status} ${plainText(r.text).slice(0, 240)}`);
-  r = await C.req('/plan');
-  ok('default plan stays personal after joining a team', r.status === 200 && !r.text.includes(`/plan/${blockId}`) && r.text.includes(`/plan?workspace=${wsA}`), `status ${r.status}`);
-  r = await C.req(`/plan?workspace=${wsA}`);
-  ok('plan workspace query shows joined team block library', r.status === 200 && r.text.includes(`/plan/${blockId}`) && r.text.includes(`/plan/new?workspace=${wsA}`), `status ${r.status}`);
-  r = await C.req('/plan?workspace=ws_not-a-member');
-  ok('unknown workspace query falls back to personal plan', r.status === 200 && !r.text.includes(`/plan/${blockId}`), `status ${r.status}`);
+  ok('coach route is gone for users', r.status === 404, `status ${r.status}`);
 
-  // C builds a block in their own personal workspace, then reuses that coach form to try assigning A's block
   const wsC = (await db.query('SELECT id FROM workspaces WHERE owner_id = $1 LIMIT 1', [idC])).rows[0].id;
   const builtC = await buildBlock(C, wsC, 'C Personal Plan', bench.id);
   const ownBlock = builtC.id;
-  ok('joined user keeps personal plan separate', !!ownBlock && ownBlock !== blockId, `${builtC.r.status} ${JSON.stringify(ownBlock)} ${builtC.r.text.slice(0, 120)}`);
+  ok('user builds a block in their own workspace', !!ownBlock && ownBlock !== blockId, `${builtC.r.status} ${JSON.stringify(ownBlock)} ${builtC.r.text.slice(0, 120)}`);
+  r = await C.req(`/plan/${blockId}`);
+  ok('other user gets 404 for a plan', r.status === 404, `status ${r.status}`);
+  r = await C.req('/plan');
+  ok('plan page lists only the user own blocks', r.status === 200 && r.text.includes(`/plan/${ownBlock}`) && !r.text.includes(`/plan/${blockId}`), `status ${r.status}`);
 
   const wsACount = async () => (await db.query('SELECT count(*)::int AS n FROM mesocycles WHERE workspace_id = $1', [wsA])).rows[0].n;
   const dupBefore = await wsACount();
   const dupForm = await pageForm(A, `/plan/${blockId}`, 'Duplicate block');
-  ok('coach block page offers duplicate form', dupForm.idx >= 0 && dupForm.fields.some(([k, v]) => k === 'blockId' && v === blockId), `${dupForm.idx} ${JSON.stringify(dupForm.fields)}`);
+  ok('block page offers duplicate form', dupForm.idx >= 0 && dupForm.fields.some(([k, v]) => k === 'blockId' && v === blockId), `${dupForm.idx} ${JSON.stringify(dupForm.fields)}`);
   r = await submit(A, `/plan/${blockId}`, 'Duplicate block', {});
   const copyId = /\/plan\/(meso_[^/?#"]+)/.exec(r.location)?.[1] ?? '';
   const copyRow = (await db.query('SELECT id, workspace_id, name, weeks FROM mesocycles WHERE id = $1', [copyId])).rows[0];
   const copyDays = (await db.query('SELECT id, name FROM days WHERE mesocycle_id = $1', [copyId])).rows;
   const copyRx = (await db.query('SELECT exercise_id, sets, rep_min, rep_max, rir_by_week, load_kg, step_kg, rest_sec FROM prescriptions p JOIN days d ON d.id = p.day_id WHERE d.mesocycle_id = $1', [copyId])).rows[0];
   const srcRx = (await db.query('SELECT exercise_id, sets, rep_min, rep_max, rir_by_week, load_kg, step_kg, rest_sec FROM prescriptions p JOIN days d ON d.id = p.day_id WHERE d.mesocycle_id = $1', [blockId])).rows[0];
-  ok('coach duplicates block into the same workspace', r.status === 303 && !!copyId && copyId !== blockId && copyRow?.workspace_id === wsA && copyRow?.name === 'Sec Plan (copy)' && Number(copyRow?.weeks) === 3, `${r.status} ${r.location} ${JSON.stringify(copyRow)}`);
+  ok('user duplicates block into the same workspace', r.status === 303 && !!copyId && copyId !== blockId && copyRow?.workspace_id === wsA && copyRow?.name === 'Sec Plan (copy)' && Number(copyRow?.weeks) === 3, `${r.status} ${r.location} ${JSON.stringify(copyRow)}`);
   ok('duplicate copies days and prescriptions', copyDays.length === 1 && copyDays[0]?.name === 'Push' && !!copyRx && copyRx.exercise_id === bench.id && Number(copyRx.sets) === 3 && Number(copyRx.load_kg) === 40 && Number(copyRx.step_kg) === 2.5 && Number(copyRx.rest_sec) === 150 && JSON.stringify(copyRx.rir_by_week) === JSON.stringify(srcRx?.rir_by_week), `${JSON.stringify(copyDays)} ${JSON.stringify(copyRx)}`);
   // --- Block editing, renaming, and usage locking ---
   r = await A.req(`/plan/${blockId}`);
-  ok('coach block page links to block editing', r.status === 200 && r.text.includes(`/plan/${blockId}/edit`) && plainText(r.text).includes('Edit block'), `status ${r.status}`);
+  ok('block page links to block editing', r.status === 200 && r.text.includes(`/plan/${blockId}/edit`) && plainText(r.text).includes('Edit block'), `status ${r.status}`);
 
   const editForm = await pageForm(A, `/plan/${copyId}/edit`, 'Save changes');
-  ok('coach can open edit builder for an unused block', editForm.page.status === 200 && editForm.idx >= 0 && editForm.fields.some(([k, v]) => k === 'mesocycleId' && v === copyId) && editForm.fields.some(([k, v]) => k === 'dayName' && v === 'Push'), `status ${editForm.page.status} idx=${editForm.idx} ${JSON.stringify(editForm.fields)}`);
+  ok('user can open edit builder for an unused block', editForm.page.status === 200 && editForm.idx >= 0 && editForm.fields.some(([k, v]) => k === 'mesocycleId' && v === copyId) && editForm.fields.some(([k, v]) => k === 'dayName' && v === 'Push'), `status ${editForm.page.status} idx=${editForm.idx} ${JSON.stringify(editForm.fields)}`);
 
   r = await submit(A, `/plan/${copyId}/edit`, 'Save changes', {
     name: 'Sec Plan Edited',
@@ -507,7 +471,7 @@ try {
   const editedMeso = (await db.query('SELECT name, weeks, goal FROM mesocycles WHERE id = $1', [copyId])).rows[0];
   const editedDays = (await db.query('SELECT id, name FROM days WHERE mesocycle_id = $1 ORDER BY order_index', [copyId])).rows;
   const editedRxs = (await db.query('SELECT p.exercise_id, p.sets, p.rep_min, p.rep_max, p.rir_by_week, p.load_kg, p.step_kg, p.rest_sec FROM prescriptions p JOIN days d ON d.id = p.day_id WHERE d.mesocycle_id = $1', [copyId])).rows;
-  ok('coach updates an unused block in place', r.status === 303 && r.location.includes(`/plan/${copyId}`), `${r.status} ${r.location} ${r.text.slice(0, 160)}`);
+  ok('user updates an unused block in place', r.status === 303 && r.location.includes(`/plan/${copyId}`), `${r.status} ${r.location} ${r.text.slice(0, 160)}`);
   ok('block update replaces days and prescriptions safely', editedMeso?.name === 'Sec Plan Edited' && Number(editedMeso?.weeks) === 3 && editedMeso?.goal === 'hypertrophy' && editedDays.length === 1 && editedDays[0]?.name === 'Push Edited' && editedRxs.length === 1 && editedRxs[0]?.exercise_id === bench.id && Number(editedRxs[0]?.sets) === 4 && Number(editedRxs[0]?.load_kg) === 50 && Number(editedRxs[0]?.step_kg) === 5 && Number(editedRxs[0]?.rest_sec) === 90 && JSON.stringify(editedRxs[0]?.rir_by_week) === JSON.stringify([3, 1]), `${JSON.stringify(editedMeso)} ${JSON.stringify(editedDays)} ${JSON.stringify(editedRxs)}`);
 
   const forgedEditFd = new FormData();
@@ -518,12 +482,12 @@ try {
   forgedEditFd.set('dayPayload', editedPayload);
   r = await C.req(`/plan/${ownBlock}/edit`, { method: 'POST', body: forgedEditFd, headers: { Accept: 'text/x-component', Origin: BASE } });
   const afterForgedEdit = (await db.query('SELECT name FROM mesocycles WHERE id = $1', [copyId])).rows[0];
-  ok('athlete forged block update is rejected', r.text.includes('only workspace coaches can edit it') && afterForgedEdit?.name === 'Sec Plan Edited', `${r.status} ${r.text.slice(0, 300)} ${JSON.stringify(afterForgedEdit)}`);
+  ok('other user forged block update is rejected', r.text.includes('cannot edit it') && afterForgedEdit?.name === 'Sec Plan Edited', `${r.status} ${r.text.slice(0, 300)} ${JSON.stringify(afterForgedEdit)}`);
 
   const lockedForm = await pageForm(A, `/plan/${blockId}/edit`, 'Rename block');
   ok('assigned block edit page is locked to rename only', lockedForm.page.status === 200 && plainText(lockedForm.page.text).includes('Program locked') && lockedForm.idx >= 0 && lockedForm.fields.some(([k, v]) => k === 'blockId' && v === blockId) && !lockedForm.page.text.includes('Save changes'), `status ${lockedForm.page.status} ${JSON.stringify(lockedForm.fields)}`);
   r = await C.req(`/plan/${copyId}/edit`);
-  ok('athlete member gets 404 for block editing', r.status === 404, `status ${r.status}`);
+  ok('other user gets 404 for block editing', r.status === 404, `status ${r.status}`);
   r = await B.req(`/plan/${copyId}/edit`);
   ok('non-member gets 404 for block editing', r.status === 404, `status ${r.status}`);
 
@@ -533,21 +497,21 @@ try {
   renameFd.set('name', 'Hijacked Plan');
   r = await C.req(`/plan/${ownBlock}/edit`, { method: 'POST', body: renameFd, headers: { Accept: 'text/x-component', Origin: BASE } });
   const origAfterForgeRename = (await db.query('SELECT name FROM mesocycles WHERE id = $1', [blockId])).rows[0]?.name;
-  ok('athlete forged block rename is rejected', r.text.includes('only workspace coaches can rename it') && origBeforeForgeRename === 'Sec Plan' && origAfterForgeRename === 'Sec Plan', `${r.status} ${r.text.slice(0, 300)} ${origBeforeForgeRename} -> ${origAfterForgeRename}`);
+  ok('other user forged block rename is rejected', r.text.includes('cannot rename it') && origBeforeForgeRename === 'Sec Plan' && origAfterForgeRename === 'Sec Plan', `${r.status} ${r.text.slice(0, 300)} ${origBeforeForgeRename} -> ${origAfterForgeRename}`);
 
   r = await submit(A, `/plan/${blockId}/edit`, 'Rename block', { name: 'Sec Plan v2' });
   const renamedMeso = (await db.query('SELECT name, weeks FROM mesocycles WHERE id = $1', [blockId])).rows[0];
   const renamedDays = (await db.query('SELECT id, name FROM days WHERE mesocycle_id = $1', [blockId])).rows;
   const renamedRx = (await db.query('SELECT p.exercise_id, p.sets, p.load_kg, p.rest_sec FROM prescriptions p JOIN days d ON d.id = p.day_id WHERE d.mesocycle_id = $1', [blockId])).rows[0];
-  ok('coach renames an assigned block without touching its program', r.status === 200 && renamedMeso?.name === 'Sec Plan v2' && renamedDays.length === 1 && renamedDays[0]?.name === 'Push' && renamedRx?.exercise_id === bench.id && Number(renamedRx?.sets) === 3 && Number(renamedRx?.load_kg) === 40 && Number(renamedRx?.rest_sec) === 150, `${r.status} ${JSON.stringify(renamedMeso)} ${JSON.stringify(renamedDays)} ${JSON.stringify(renamedRx)} ${r.text.slice(0, 200)}`);
+  ok('user renames an assigned block without touching its program', r.status === 200 && renamedMeso?.name === 'Sec Plan v2' && renamedDays.length === 1 && renamedDays[0]?.name === 'Push' && renamedRx?.exercise_id === bench.id && Number(renamedRx?.sets) === 3 && Number(renamedRx?.load_kg) === 40 && Number(renamedRx?.rest_sec) === 150, `${r.status} ${JSON.stringify(renamedMeso)} ${JSON.stringify(renamedDays)} ${JSON.stringify(renamedRx)} ${r.text.slice(0, 200)}`);
 
   const dupFd = new FormData();
   for (const [k, v] of dupForm.fields) dupFd.append(k, v);
   r = await C.req(`/plan/${ownBlock}`, { method: 'POST', body: dupFd, headers: { Accept: 'text/x-component', Origin: BASE } });
   const dupAfter = await wsACount();
-  ok('athlete forged duplicate is rejected', dupAfter === dupBefore + 1, `${r.status} ${r.location} before=${dupBefore} after=${dupAfter}`);
+  ok('other user forged duplicate is rejected', dupAfter === dupBefore + 1, `${r.status} ${r.location} before=${dupBefore} after=${dupAfter}`);
   const ownPlanForm = await pageForm(C, `/plan/${ownBlock}`, 'name="mesocycleId"');
-  ok('C has their own coach assign form for action reuse test', ownPlanForm.idx >= 0 && ownPlanForm.fields.length > 0);
+  ok('C has their own activate form for action reuse test', ownPlanForm.idx >= 0 && ownPlanForm.fields.length > 0);
   const fdAssign = new FormData();
   for (const [k, v] of ownPlanForm.fields) {
     if (k === 'mesocycleId') continue;
@@ -557,9 +521,9 @@ try {
   fdAssign.append('athleteId', idC);
   fdAssign.append('startDate', TODAY);
   r = await C.req(`/plan/${ownBlock}`, { method: 'POST', body: fdAssign, headers: { Accept: 'text/x-component', Origin: BASE } });
-  ok('athlete forged assign rejected', r.text.includes('Only workspace coaches can assign blocks.'), r.text.slice(0, 300));
+  ok('other user forged activation rejected', r.text.includes('Mesocycle not found.'), r.text.slice(0, 300));
   const noAsgn = await db.query('SELECT count(*)::int AS n FROM assignments a JOIN mesocycles m ON m.id = a.mesocycle_id WHERE m.workspace_id = $1 AND a.athlete_id = $2', [wsA, idC]);
-  ok('forged assignment created no row', noAsgn.rows[0].n === 0, JSON.stringify(noAsgn.rows));
+  ok('forged activation created no row', noAsgn.rows[0].n === 0, JSON.stringify(noAsgn.rows));
 
   // C tries building a block in A's workspace using their own /plan/new action ID
   const newForm = await pageForm(C, '/plan/new', 'name="workspaceId"');
@@ -572,19 +536,19 @@ try {
   fdBuild.append('workspaceId', wsA);
   fdBuild.append('name', 'Athlete evil block');
   r = await C.req('/plan/new', { method: 'POST', body: fdBuild, headers: { Accept: 'text/x-component', Origin: BASE } });
-  ok('athlete forged build in other workspace rejected', r.text.includes('Only workspace coaches can build blocks.'), r.text.slice(0, 300));
+  ok('other user forged build in another workspace rejected', r.text.includes('Workspace not found.'), r.text.slice(0, 300));
 
-  // --- Coach assigns block to C ---
-  r = await submit(A, `/plan/${blockId}`, 'name="mesocycleId"', { athleteId: idC, startDate: TODAY });
-  ok('coach assigns block to athlete', r.text.includes('"ok":true') || r.text.includes('Assigned.'), `${r.status} ${r.text.slice(0, 150)}`);
-  const asgn = (await db.query(`SELECT a.id, a.mesocycle_id FROM assignments a JOIN mesocycles m ON m.id=a.mesocycle_id WHERE m.workspace_id=$1 AND a.athlete_id=$2 AND a.active ORDER BY a.created_at DESC LIMIT 1`, [wsA, idC])).rows[0];
-  ok('active assignment exists', !!asgn);
+  // --- C activates their own block ---
+  r = await submit(C, `/plan/${ownBlock}`, 'name="mesocycleId"', { startDate: TODAY });
+  ok('user activates own plan', r.text.includes('"ok":true') || r.text.includes('Plan activated.'), `${r.status} ${r.text.slice(0, 150)}`);
+  const asgn = (await db.query(`SELECT a.id, a.mesocycle_id FROM assignments a WHERE a.athlete_id = $1 AND a.active ORDER BY a.created_at DESC LIMIT 1`, [idC])).rows[0];
+  ok('active assignment exists', !!asgn && asgn.mesocycle_id === ownBlock, JSON.stringify(asgn));
 
   // C starts session from today page
   r = await C.req('/today');
   const todayForms = formsOf(r.text);
   const startIdx = todayForms.findIndex((f) => f.includes(`name="assignmentId" value="${asgn.id}"`));
-  ok('athlete today page offers start session for assignment', startIdx >= 0, `startIdx=${startIdx}`);
+  ok('today page offers start session for active plan', startIdx >= 0, `startIdx=${startIdx}`);
   r = await submit(C, '/today', startIdx, {});
   const sessionId = /\/workout\/([^/?#"]+)/.exec(r.location)?.[1] ?? '';
   ok('start session redirects to workout', r.status === 303 && !!sessionId, `${r.status} ${r.location}`);
@@ -656,9 +620,9 @@ try {
   // --- Progression overrides are isolated per assignment ---
   const loadC = (await db.query('SELECT load_kg FROM prescription_loads WHERE assignment_id = $1 AND prescription_id = $2', [asgn.id, rx.id])).rows[0];
   const baseBeforeA = (await db.query('SELECT load_kg FROM prescriptions WHERE id = $1', [rx.id])).rows[0];
-  ok('finish stores a progression override for the athlete assignment', Number(loadC?.load_kg) === 42.5 && Number(baseBeforeA?.load_kg) === 40, `${JSON.stringify(loadC)} base=${JSON.stringify(baseBeforeA)}`);
+  ok('finish stores a progression override for the active plan', Number(loadC?.load_kg) === 42.5 && Number(baseBeforeA?.load_kg) === 40, `${JSON.stringify(loadC)} base=${JSON.stringify(baseBeforeA)}`);
   r = await C.req(`/workout/${sessionId}`);
-  ok('planned workout renders the assignment-specific load', r.status === 200 && plainText(r.text).includes('Load 42.5 kg'), plainText(r.text).slice(0, 500));
+  ok('planned workout renders the plan-specific load', r.status === 200 && plainText(r.text).includes('Load 42.5 kg'), plainText(r.text).slice(0, 500));
   const repeatPlanForm = await pageForm(C, `/workout/${sessionId}`, 'Repeat workout');
   ok('filed planned session offers repeat workout', repeatPlanForm.idx >= 0 && repeatPlanForm.fields.some(([k, v]) => k === 'sessionId' && v === sessionId), `${repeatPlanForm.idx} ${JSON.stringify(repeatPlanForm.fields)}`);
   r = await submit(C, `/workout/${sessionId}`, 'Repeat workout', {});
@@ -670,19 +634,10 @@ try {
   const repeatPlanGone = (await db.query('SELECT count(*)::int AS n FROM workout_sessions WHERE id = $1', [repeatPlanId])).rows[0].n;
   ok('repeated planned quick workout can be discarded', repeatPlanGone === 0, `${r.status} ${r.location} count=${repeatPlanGone}`);
 
-  r = await A.req(`/coach/${idC}?workspace=${wsA}`);
-  ok('coach views athlete detail with workspace-scoped block and adherence', r.status === 200 && r.text.includes(EMAIL_C) && plainText(r.text).includes('Sec C') && plainText(r.text).includes('Sec Plan') && plainText(r.text).includes('Week 1 of 3') && plainText(r.text).includes('Recent sessions') && plainText(r.text).includes('Done'), `status ${r.status} ${plainText(r.text).slice(0, 400)}`);
-  ok('coach athlete detail hides session notes', !r.text.includes('first-note-'), 'session note leaked');
-  r = await A.req(`/coach?workspace=${wsA}`);
-  ok('coach roster links to athlete detail', r.status === 200 && r.text.includes(`/coach/${idC}?workspace=${wsA}`), `status ${r.status}`);
-  r = await B.req(`/coach/${idC}`);
-  ok('non-member cannot view coach athlete detail', r.status === 404, `status ${r.status}`);
-  r = await A.req(`/coach/${idB}`);
-  ok('coach cannot view athlete outside their workspace', r.status === 404, `status ${r.status}`);
-  r = await C.req(`/coach/${idA}`);
-  ok('athlete cannot use the coach athlete detail route', r.status === 404, `status ${r.status}`);
-  r = await A.req(`/coach/${idC}?workspace=ws_not-shared`);
-  ok('coach athlete detail rejects unrelated workspace query', r.status === 404, `status ${r.status}`);
+  r = await A.req(`/coach/${idC}`);
+  ok('coach athlete detail route is removed', r.status === 404, `status ${r.status}`);
+  r = await A.req(`/plan/${ownBlock}`);
+  ok('other user cannot view another user plan', r.status === 404, `status ${r.status}`);
   r = await C.req('/today');
   ok('today marks a completed week and hides another planned start', r.status === 200 && plainText(r.text).includes('Week 1 complete') && !formsOf(r.text).some((f) => f.includes(`name="assignmentId" value="${asgn.id}"`)), plainText(r.text).slice(0, 300));
 
@@ -696,35 +651,35 @@ try {
 
   r = await submit(A, '/today', 'Start planned session', {});
   const sessionA = /\/workout\/([^/?#"]+)/.exec(r.location)?.[1] ?? '';
-  ok('valid planned session starts for the other athlete', r.status === 303 && !!sessionA && (await countASessions()) === 1, `${r.status} ${r.location}`);
+  ok('valid planned session starts for own active plan', r.status === 303 && !!sessionA && (await countASessions()) === 1, `${r.status} ${r.location}`);
+  const rxA = (await db.query(`SELECT p.id, p.exercise_id, p.sets FROM prescriptions p JOIN workout_sessions s ON s.day_id = p.day_id WHERE s.id = $1 ORDER BY p.order_index LIMIT 1`, [sessionA])).rows[0];
+  ok('planned session has its own prescription', !!rxA, JSON.stringify(rxA));
   r = await A.req(`/workout/${sessionA}`);
-  ok('other athlete still sees the shared base load, not the first athlete override', r.status === 200 && plainText(r.text).includes('Load 40 kg') && !plainText(r.text).includes('Load 42.5 kg'), plainText(r.text).slice(0, 500));
-  r = await A.req('/api/log-set', { method: 'POST', headers: jsonHeaders, body: JSON.stringify({ sessionId: sessionA, prescriptionId: rx.id, exerciseId: rx.exercise_id, setIndex: 0, weightKg: 40, reps: 10, rir: 1 }) });
-  ok('other athlete logs against the base load', r.status === 200, `${r.status} ${r.text.slice(0, 100)}`);
+  ok('planned workout starts from the base load', r.status === 200 && plainText(r.text).includes('Load 40 kg') && !plainText(r.text).includes('Load 42.5 kg'), plainText(r.text).slice(0, 500));
+  r = await A.req('/api/log-set', { method: 'POST', headers: jsonHeaders, body: JSON.stringify({ sessionId: sessionA, prescriptionId: rxA.id, exerciseId: rxA.exercise_id, setIndex: 0, weightKg: 40, reps: 10, rir: 1 }) });
+  ok('user logs against the base load', r.status === 200, `${r.status} ${r.text.slice(0, 100)}`);
   r = await submit(A, `/workout/${sessionA}`, 'Finish session', { note: '' });
-  const overrides = (await db.query('SELECT assignment_id, load_kg FROM prescription_loads WHERE prescription_id = $1 ORDER BY assignment_id', [rx.id])).rows;
-  const baseAfterA = (await db.query('SELECT load_kg FROM prescriptions WHERE id = $1', [rx.id])).rows[0];
-  ok('each assignment keeps its own progression load', r.status === 303 && overrides.length === 2 && overrides.every((x) => Number(x.load_kg) === 42.5) && Number(baseAfterA?.load_kg) === 40, `${r.status} ${JSON.stringify(overrides)} base=${JSON.stringify(baseAfterA)}`);
+  const overrides = (await db.query('SELECT assignment_id, load_kg FROM prescription_loads WHERE prescription_id = $1 ORDER BY assignment_id', [rxA.id])).rows;
+  const baseAfterA = (await db.query('SELECT load_kg FROM prescriptions WHERE id = $1', [rxA.id])).rows[0];
+  ok('progression stores override without changing the base load', r.status === 303 && overrides.length === 1 && overrides[0]?.assignment_id === asgnA.id && Number(overrides[0]?.load_kg) === 42.5 && Number(baseAfterA?.load_kg) === 40, `${r.status} ${JSON.stringify(overrides)} base=${JSON.stringify(baseAfterA)}`);
 
-  // --- Coach assigns a block from athlete detail ---
-  const athleteAssign = await pageForm(A, `/coach/${idC}?workspace=${wsA}`, 'Assign block');
-  ok('coach athlete detail offers assign block form', athleteAssign.page.status === 200 && athleteAssign.idx >= 0 && athleteAssign.fields.some(([k, v]) => k === 'athleteId' && v === idC) && athleteAssign.page.text.includes(`value="${copyId}"`) && plainText(athleteAssign.page.text).includes('(current)'), `status ${athleteAssign.page.status} idx=${athleteAssign.idx} ${JSON.stringify(athleteAssign.fields)}`);
-
-  r = await submit(A, `/coach/${idC}?workspace=${wsA}`, 'Assign block', { mesocycleId: copyId, startDate: TODAY });
-  const cAssignments = (await db.query(
+  // --- User activates a different block; the old active block retires ---
+  const activateForm = await pageForm(A, `/plan/${copyId}`, 'Activate plan');
+  ok('block page offers activate plan form', activateForm.page.status === 200 && activateForm.idx >= 0 && activateForm.fields.some(([k, v]) => k === 'mesocycleId' && v === copyId), `status ${activateForm.page.status} idx=${activateForm.idx} ${JSON.stringify(activateForm.fields)}`);
+  r = await submit(A, `/plan/${copyId}`, 'Activate plan', { startDate: TODAY });
+  const aAssignments = (await db.query(
     `SELECT a.id, a.mesocycle_id, a.active
      FROM assignments a JOIN mesocycles m ON m.id = a.mesocycle_id
      WHERE m.workspace_id = $1 AND a.athlete_id = $2
      ORDER BY a.created_at DESC, a.id DESC`,
-    [wsA, idC],
+    [wsA, idA],
   )).rows;
-  const activeC = cAssignments.find((a) => a.active);
-  const retiredOldAsgn = cAssignments.find((a) => a.id === asgn.id);
-  ok('coach assigns a block from athlete detail', r.text.includes('"ok":true') || r.text.includes('Assigned.'), `${r.status} ${r.text.slice(0, 200)}`);
-  ok('new assignment retires the previous active block', cAssignments.filter((a) => a.active).length === 1 && activeC?.mesocycle_id === copyId && activeC?.id !== asgn.id && retiredOldAsgn?.active === false, JSON.stringify(cAssignments));
-
-  r = await A.req(`/coach/${idC}?workspace=${wsA}`);
-  ok('coach detail reflects the newly assigned block', r.status === 200 && plainText(r.text).includes('Sec Plan Edited') && plainText(r.text).includes('Week 1 of 3') && plainText(r.text).includes('(current)'), `status ${r.status} ${plainText(r.text).slice(0, 500)}`);
+  const activeA = aAssignments.find((a) => a.active);
+  const retiredOldAsgn = aAssignments.find((a) => a.id === asgnA.id);
+  ok('user activates another plan', r.text.includes('"ok":true') || r.text.includes('Plan activated.'), `${r.status} ${r.text.slice(0, 200)}`);
+  ok('new activation retires the previous active block', aAssignments.filter((a) => a.active).length === 1 && activeA?.mesocycle_id === copyId && activeA?.id !== asgnA.id && retiredOldAsgn?.active === false, JSON.stringify(aAssignments));
+  r = await A.req(`/plan/${copyId}`);
+  ok('block page reflects the active plan', r.status === 200 && r.text.includes('chip chip-volt">Active') && plainText(r.text).includes('Sec Plan Edited'), `status ${r.status} ${plainText(r.text).slice(0, 500)}`);
 
   const lockedCopy = await pageForm(A, `/plan/${copyId}/edit`, 'Rename block');
   ok('newly assigned copy becomes edit-locked', lockedCopy.page.status === 200 && plainText(lockedCopy.page.text).includes('Program locked') && !lockedCopy.page.text.includes('Save changes'), `status ${lockedCopy.page.status}`);
@@ -749,7 +704,7 @@ try {
   ok('assigned copy can still be renamed without changing its program', r.status === 200 && renamedCopy?.name === 'Sec Plan Copy v2' && Number(renamedCopy?.weeks) === 3 && renamedCopyDays.length === 1 && renamedCopyDays[0]?.name === 'Push Edited' && Number(renamedCopyRx?.sets) === 4 && Number(renamedCopyRx?.load_kg) === 50 && Number(renamedCopyRx?.rest_sec) === 90, `${r.status} ${JSON.stringify(renamedCopy)} ${JSON.stringify(renamedCopyDays)} ${JSON.stringify(renamedCopyRx)}`);
 
   // --- Export: CSV injection neutralised, rate limited ---
-  const cSession = (await db.query(`SELECT ws.id AS sid FROM workout_sessions ws JOIN assignments a ON a.id = ws.assignment_id JOIN mesocycles m ON m.id = a.mesocycle_id WHERE m.workspace_id = $1 AND ws.athlete_id = $2 AND ws.status = 'done' LIMIT 1`, [wsA, idC])).rows[0];
+  const cSession = (await db.query(`SELECT ws.id AS sid FROM workout_sessions ws JOIN assignments a ON a.id = ws.assignment_id JOIN mesocycles m ON m.id = a.mesocycle_id WHERE m.workspace_id = $1 AND ws.athlete_id = $2 AND ws.status = 'done' LIMIT 1`, [wsC, idC])).rows[0];
   ok('done session available for export', !!cSession?.sid);
   await db.query(`UPDATE workout_sessions SET note = $1 WHERE id = $2`, [`=HYPERLINK("http://evil.example","x")`, cSession.sid]);
   let exportStatuses = [], lastExport = null;
