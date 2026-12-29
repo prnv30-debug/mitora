@@ -325,10 +325,13 @@ try {
   ok('discard deletes empty freeform workout', emptyGone === 0, `${r.status} ${r.location} count=${emptyGone}`);
 
   // --- Concurrent starts keep one live session per athlete ---
-  const [startRace1, startRace2] = await Promise.all([
-    submit(A, '/today', 'Start workout', {}),
-    submit(A, '/today', 'Start workout', {}),
-  ]);
+  const raceForm = await pageForm(A, '/today', 'Start workout');
+  const racePost = () => {
+    const fd = new FormData();
+    for (const [k, v] of raceForm.fields) fd.append(k, v);
+    return A.req('/today', { method: 'POST', body: fd, headers: { Accept: 'text/x-component', Origin: BASE } });
+  };
+  const [startRace1, startRace2] = await Promise.all([racePost(), racePost()]);
   const liveRows = (await db.query("SELECT id, started_at FROM workout_sessions WHERE athlete_id = $1 AND status = 'in_progress'", [idA])).rows;
   ok('concurrent start workout leaves exactly one live session', liveRows.length === 1 && startRace1.status === 303 && startRace2.status === 303, `${JSON.stringify(liveRows)} ${startRace1.status}/${startRace2.status}`);
   const raceSessionId = liveRows[0]?.id;
