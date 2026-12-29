@@ -129,8 +129,10 @@ export default function ScrollStage() {
     const mq = window.matchMedia('(prefers-reduced-motion: reduce)');
     reducedRef.current = mq.matches;
     let raf = 0;
+    let lastKey = '';
 
     const clearStage = () => {
+      lastKey = '';
       for (const name of STAGE_VARS) stage.style.removeProperty(name);
       orb.style.removeProperty('transform');
       if (featureActiveRef.current) {
@@ -144,6 +146,10 @@ export default function ScrollStage() {
       const rect = track.getBoundingClientRect();
       const total = track.offsetHeight - window.innerHeight;
       const p = total > 0 ? clamp(-rect.top / total, 0, 1) : 0;
+      // Skip style writes when neither scroll progress nor drag moved.
+      const key = `${p.toFixed(5)}|${dragRef.current.x.toFixed(2)}|${dragRef.current.y.toFixed(2)}`;
+      if (key === lastKey) return;
+      lastKey = key;
 
       const heroOut = smooth(0.06, 0.27, p);
       const heroIn = smooth(0.94, 0.992, p);
@@ -214,7 +220,7 @@ export default function ScrollStage() {
     };
 
     window.addEventListener('scroll', schedule, { passive: true });
-    window.addEventListener('resize', schedule);
+    window.addEventListener('resize', schedule, { passive: true });
     mq.addEventListener('change', onMotionChange);
     if (!reducedRef.current) schedule();
 

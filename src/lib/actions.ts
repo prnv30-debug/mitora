@@ -1,6 +1,7 @@
 'use server';
 
 import { redirect } from 'next/navigation';
+import { after } from 'next/server';
 import { revalidatePath } from 'next/cache';
 import { z } from 'zod';
 import { query, queryOne, queryRun, withTx, uid, todayDate, inviteCode } from './db';
@@ -45,20 +46,51 @@ const emailSchema = z
   .string()
   .max(254)
   .email()
-  .transform((v) => v.toLowerCase().trim());
+  .transform((v) => v.normalize('NFKC').toLowerCase().trim());
 
 const COMMON_PASSWORDS = new Set([
   'password123', 'password1234', 'password12345', '1234567890', '12345678910',
   'qwertyuiop', 'qwerty12345', 'iloveyou123', 'letmein1234', 'welcome1234',
   'admin12345', 'abc1234567', 'mitora1234', 'mitora12345', 'football123',
+  '123456789', 'password1', 'qwerty123', 'iloveyou1', 'welcome1', 'admin123',
+  'letmein123', 'football1', 'baseball1', 'dragon123', 'monkey123', 'trustno1',
+  'sunshine1', 'princess1', 'superman1', 'mitora2026', 'mitora2025',
 ]);
+
+// Common words that stay weak even when padded with digits or symbols.
+const WEAK_PASSWORD_ROOT =
+  /^(?:password|passw0rd|qwerty|qwertyuiop|asdfgh|zxcvbn|letmein|welcome|admin|iloveyou|football|baseball|dragon|monkey|abc123|123456|654321|111111|000000|mitora)(?:[0-9!@#$%^&*._-]*)$/;
+const SEQUENTIAL_PASSWORD = /^(?:0123456789|1234567890|abcdefghij|qwertyuiop|asdfghjkl)/;
 
 const passwordSchema = z
   .string()
   .min(10, 'Password must be at least 10 characters.')
   .max(72, 'Password must be at most 72 characters.')
   .refine((v) => Buffer.byteLength(v, 'utf8') <= 72, 'Password is too long.')
-  .refine((v) => !COMMON_PASSWORDS.has(v.toLowerCase()), 'That password is too common. Pick something unique.');
+  .refine((v) => {
+    const lower = v.toLowerCase();
+    if (COMMON_PASSWORDS.has(lower)) return false;
+    if (WEAK_PASSWORD_ROOT.test(lower)) return false;
+    if (SEQUENTIAL_PASSWORD.test(lower)) return false;
+    if (/^(.)\1+$/.test(v)) return false;
+    return true;
+  }, 'That password is too common. Pick something unique.');
+
+// Reject passwords built from the account's own name or email.
+function passwordContextError(password: string, email: string, name: string): string | null {
+  const lower = password.toLowerCase();
+  const accountEmail = email.toLowerCase();
+  const localPart = accountEmail.split('@')[0] ?? '';
+  if (lower.includes(accountEmail)) return 'Password cannot contain your email address.';
+  if (lower === accountEmail || (localPart.length >= 4 && lower === localPart)) {
+    return 'Password cannot be the same as your email address.';
+  }
+  const cleanName = name.trim().toLowerCase();
+  if (cleanName.length >= 4 && lower === cleanName) {
+    return 'Password cannot be the same as your name.';
+  }
+  return null;
+}
 
 const loginPasswordSchema = z
   .string()
@@ -115,6 +147,8 @@ export async function registerAction(_prev: ActionState, formData: FormData): Pr
   const passParsed = passwordSchema.safeParse(passwordRaw);
   if (!passParsed.success) return { error: passParsed.error.issues[0]?.message ?? 'Invalid password.' };
   const email = emailParsed.data;
+  const contextError = passwordContextError(passParsed.data, email, name);
+  if (contextError) return { error: contextError };
 
   const passwordHash = await hashPassword(passParsed.data);
   const existing = await queryOne<{ id: string }>('SELECT id FROM users WHERE email = $1', [email]);
@@ -139,13 +173,16 @@ export async function registerAction(_prev: ActionState, formData: FormData): Pr
   }
   await replaceSession(userId);
   if (verificationRequired) {
-    try {
-      const token = await issueAuthToken(userId, 'verify');
-      const sent = await sendVerificationEmail({ name, email }, token);
-      if (!sent) console.error('[auth] verification email delivery failed');
-    } catch {
-      console.error('[auth] verification email setup failed');
-    }
+    // Send after the response so sign-up is not slower for existing accounts.
+    after(async () => {
+      try {
+        const token = await issueAuthToken(userId, 'verify');
+        const sent = await sendVerificationEmail({ name, email }, token);
+        if (!sent) console.error('[auth] verification email delivery failed');
+      } catch {
+        console.error('[auth] verification email setup failed');
+      }
+    });
   }
   redirect('/today');
 }
@@ -158,8 +195,10 @@ export async function requestPasswordResetAction(_prev: ActionState, formData: F
   if (!emailParsed.success) return { error: 'Enter a valid email address.' };
   const email = emailParsed.data;
   const ip = await clientIp();
-  const byIp = await rateLimitDb(`reset-request-ip:${ip}`, 5, 15 * 60);
-  const byEmail = await rateLimitDb(`reset-request-email:${email}`, 3, 15 * 60);
+  const [byIp, byEmail] = await Promise.all([
+    rateLimitDb(`reset-request-ip:${ip}`, 5, 15 * 60),
+    rateLimitDb(`reset-request-email:${email}`, 3, 15 * 60),
+  ]);
   if (!byIp.ok || !byEmail.ok) {
     const wait = Math.max(byIp.ok ? 0 : byIp.retryInSec, byEmail.ok ? 0 : byEmail.retryInSec);
     return {
@@ -172,13 +211,17 @@ export async function requestPasswordResetAction(_prev: ActionState, formData: F
     [email],
   );
   if (row) {
-    try {
-      const token = await issueAuthToken(row.id, 'reset');
-      const sent = await sendPasswordResetEmail({ name: row.name, email: row.email }, token);
-      if (!sent) console.error('[auth] password reset email delivery failed');
-    } catch {
-      console.error('[auth] password reset request failed');
-    }
+    const target = { id: row.id, name: row.name, email: row.email };
+    // Queue delivery so the response time and message are the same for every email.
+    after(async () => {
+      try {
+        const token = await issueAuthToken(target.id, 'reset');
+        const sent = await sendPasswordResetEmail({ name: target.name, email: target.email }, token);
+        if (!sent) console.error('[auth] password reset email delivery failed');
+      } catch {
+        console.error('[auth] password reset request failed');
+      }
+    });
   }
   return {
     ok: true,
@@ -203,12 +246,15 @@ export async function resetPasswordAction(_prev: ActionState, formData: FormData
     return { error: `Too many attempts. Try again in ${Math.max(1, Math.ceil(rl.retryInSec / 60))} min.` };
   }
   const tokenHash = hashAuthToken(tokenParsed.data);
-  const validToken = await queryOne<{ user_id: string }>(
-    `SELECT user_id FROM auth_tokens
-     WHERE token_hash = $1 AND purpose = 'reset' AND expires_at > now()`,
+  const validToken = await queryOne<{ user_id: string; name: string; email: string }>(
+    `SELECT t.user_id, u.name, u.email FROM auth_tokens t
+     JOIN users u ON u.id = t.user_id
+     WHERE t.token_hash = $1 AND t.purpose = 'reset' AND t.expires_at > now()`,
     [tokenHash],
   );
   if (!validToken) return { error: INVALID_RESET_LINK };
+  const contextError = passwordContextError(passParsed.data, validToken.email, validToken.name);
+  if (contextError) return { error: contextError };
   const passwordHash = await hashPassword(passParsed.data);
   const consumed = await withTx(async (client) => {
     const token = await client.query<{ user_id: string }>(
@@ -314,6 +360,8 @@ export async function changePasswordAction(_prev: ActionState, formData: FormDat
   if (String(formData.get('confirm') ?? '') !== passParsed.data) {
     return { error: 'New passwords do not match.' };
   }
+  const contextError = passwordContextError(passParsed.data, user.email, user.name);
+  if (contextError) return { error: contextError };
   if (!currentParsed.success) return { error: 'Current password is incorrect.' };
 
   const row = await queryOne<{ password_hash: string }>(
@@ -354,9 +402,11 @@ export async function loginAction(_prev: ActionState, formData: FormData): Promi
   const password = passParsed.data;
   const ip = await clientIp();
 
-  const byAccount = await rateLimitDb(`login:${email}`, 20, 15 * 60);
-  const byIp = await rateLimitDb(`login-ip:${ip}`, 60, 10 * 60);
-  const byPair = await rateLimitDb(`login:${ip}:${email}`, 8, 10 * 60);
+  const [byAccount, byIp, byPair] = await Promise.all([
+    rateLimitDb(`login:${email}`, 20, 15 * 60),
+    rateLimitDb(`login-ip:${ip}`, 60, 10 * 60),
+    rateLimitDb(`login:${ip}:${email}`, 8, 10 * 60),
+  ]);
   if (!byPair.ok || !byAccount.ok || !byIp.ok) {
     const wait = Math.max(byPair.ok ? 0 : byPair.retryInSec, byAccount.ok ? 0 : byAccount.retryInSec, byIp.ok ? 0 : byIp.retryInSec);
     return { error: `Too many attempts. Try again in ${Math.max(1, Math.ceil(wait / 60))} min.` };
@@ -375,6 +425,7 @@ export async function loginAction(_prev: ActionState, formData: FormData): Promi
     await createTwoFactorChallenge(row.id);
     redirect('/login/2fa');
   }
+  await clearTwoFactorChallenge();
   await replaceSession(row.id);
   redirect('/today');
 }

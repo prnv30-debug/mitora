@@ -8,6 +8,7 @@
     "start": "next start",
     "lint": "eslint",
     "db:migrate": "node scripts/migrate.mjs",
+    "db:cleanup": "node scripts/cleanup.mjs",
     "test": "node --test src/lib/engine/progression.test.ts src/lib/totp.test.ts src/lib/device.test.ts src/lib/monitoring.test.ts",
     "test:security": "node scripts/security-e2e.mjs",
     "test:csp": "node scripts/csp-check.mjs",

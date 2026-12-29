@@ -2,8 +2,7 @@ import { notFound } from 'next/navigation';
 import Link from 'next/link';
 import { AppShell } from '@/components/shell';
 import { requireUser } from '@/lib/auth';
-import { getMesocycle, getDays, getPrescriptionsForMeso, getWorkspacesForUser, getAssignmentsForWorkspace, getWorkspaceMembers } from '@/lib/queries';
-import { getMesocycleVolume } from '@/lib/program';
+import { getMesocycle, getDays, getPrescriptionsForMeso, getWorkspacesForUser, getAssignmentsForMesocycle, getWorkspaceMembers } from '@/lib/queries';
 import { fmtKg, muscleLabel } from '@/lib/format';
 import { AssignForm } from './assign-form';
 import { duplicateMesocycleAction } from '@/lib/actions';
@@ -15,18 +14,25 @@ const SCALE = 30;
 export default async function MesocyclePage({ params }: { params: Promise<{ id: string }> }) {
   const user = await requireUser();
   const { id } = await params;
-  const meso = await getMesocycle(id);
+  const [meso, workspaces] = await Promise.all([getMesocycle(id), getWorkspacesForUser(user.id)]);
   if (!meso) notFound();
-  const workspaces = await getWorkspacesForUser(user.id);
   const ws = workspaces.find((w) => w.id === String(meso.workspace_id));
   if (!ws) notFound();
-  const [days, rxs, volume, assignments, members] = await Promise.all([
+  const [days, rxs, assignments, members] = await Promise.all([
     getDays(id),
     getPrescriptionsForMeso(id),
-    getMesocycleVolume(id),
-    getAssignmentsForWorkspace(ws.id).then((rows) => rows.filter((a) => a.mesocycle_id === id)),
+    getAssignmentsForMesocycle(id),
     getWorkspaceMembers(ws.id),
   ]);
+  const volumeMap = new Map<string, number>();
+  for (const rx of rxs) {
+    for (const muscle of rx.primary_muscles) {
+      volumeMap.set(muscle, (volumeMap.get(muscle) ?? 0) + Number(rx.sets));
+    }
+  }
+  const volume = [...volumeMap.entries()]
+    .map(([muscle, sets]) => ({ muscle, sets }))
+    .sort((a, b) => b.sets - a.sets);
   const byDay = new Map<string, typeof rxs>();
   for (const rx of rxs) {
     const arr = byDay.get(rx.day_id) ?? [];

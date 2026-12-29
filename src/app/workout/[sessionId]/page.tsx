@@ -6,9 +6,9 @@ import {
   getSession,
   getPrescriptionsForDay,
   getSetLogsForSession,
-  getLastSessionSetsForPrescription,
+  getLastSessionSetsForPrescriptions,
   getSessionExercises,
-  getLastDoneSetsForExercise,
+  getLastDoneSetsForExercises,
   getExercises,
   type SetLogRow,
 } from '@/lib/queries';
@@ -50,13 +50,10 @@ export default async function WorkoutPage({ params }: { params: Promise<{ sessio
       list.push(log);
       logsByExercise.set(log.session_exercise_id, list);
     }
-    const previousByExercise = new Map(
-      await Promise.all(
-        exercises.map(async (ex) => [
-          ex.id,
-          await getLastDoneSetsForExercise(user.id, ex.exercise_id, session.id),
-        ] as const),
-      ),
+    const previousByExercise = await getLastDoneSetsForExercises(
+      user.id,
+      exercises.map((ex) => ex.exercise_id),
+      session.id,
     );
     const doneSets = logs.filter((l) => l.completed).length;
     const totalVolume = logs
@@ -107,7 +104,7 @@ export default async function WorkoutPage({ params }: { params: Promise<{ sessio
 
         {exercises.map((ex, index) => {
           const exLogs = logsByExercise.get(ex.id) ?? [];
-          const previous = previousByExercise.get(ex.id) ?? [];
+          const previous = previousByExercise.get(ex.exercise_id) ?? [];
           return (
             <FreeformExercise
               key={ex.id}
@@ -210,13 +207,10 @@ export default async function WorkoutPage({ params }: { params: Promise<{ sessio
     logsByRx.set(l.prescription_id, arr);
   }
 
-  const previousByRx = new Map(
-    await Promise.all(
-      prescriptions.map(async (p) => {
-        const sets = await getLastSessionSetsForPrescription(p.id, user.id, session.id);
-        return [p.id, sets] as const;
-      }),
-    ),
+  const previousByRx = await getLastSessionSetsForPrescriptions(
+    user.id,
+    prescriptions.map((p) => p.id),
+    session.id,
   );
 
   const week = session.week ?? 1;

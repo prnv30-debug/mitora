@@ -2,6 +2,7 @@ import type { Metadata } from 'next';
 import Link from 'next/link';
 import { AuthFrame } from '@/components/auth-frame';
 import { getAuthUser } from '@/lib/auth';
+import { isValidAuthToken } from '@/lib/email-auth';
 import { VerifyEmailForm } from './verify-form';
 
 export const metadata: Metadata = {
@@ -19,7 +20,8 @@ export default async function VerifyEmailPage({
 }) {
   const { token, done } = await searchParams;
   const completed = done === '1';
-  const validToken = !completed && typeof token === 'string' && tokenPattern.test(token);
+  const validToken = !completed && typeof token === 'string' && tokenPattern.test(token)
+    && (await isValidAuthToken(token, 'verify'));
   const user = completed ? await getAuthUser() : null;
 
   return (
@@ -48,12 +50,12 @@ export default async function VerifyEmailPage({
         <div className="banner-ok" role="status">
           Email verified. You can continue to your training ledger.
         </div>
-      ) : validToken ? (
+      ) : validToken && token ? (
         <VerifyEmailForm token={token} />
       ) : (
         <div className="banner-error" role="alert">
-          This verification link is invalid or incomplete. Sign in and request
-          a new one from Settings.
+          This verification link is invalid or has expired. Request a new one
+          from Settings.
         </div>
       )}
       <p className="auth-alt">

@@ -23,6 +23,24 @@ export async function getDaySlots(mesocycleId: string): Promise<DaySlot[]> {
   return rows.map((r) => ({ dayId: r.id, dayName: r.name, dayIndex: r.order_index }));
 }
 
+// Load the training days for several blocks in one round trip.
+export async function getDaySlotsForMesocycles(mesocycleIds: string[]): Promise<Map<string, DaySlot[]>> {
+  const out = new Map<string, DaySlot[]>();
+  if (mesocycleIds.length === 0) return out;
+  const rows = await query<{ id: string; mesocycle_id: string; name: string; order_index: number }>(
+    `SELECT id, mesocycle_id, name, order_index FROM days
+     WHERE mesocycle_id = ANY($1::text[])
+     ORDER BY mesocycle_id, order_index`,
+    [mesocycleIds],
+  );
+  for (const r of rows) {
+    const list = out.get(r.mesocycle_id) ?? [];
+    list.push({ dayId: r.id, dayName: r.name, dayIndex: r.order_index });
+    out.set(r.mesocycle_id, list);
+  }
+  return out;
+}
+
 export type TodayPlan = {
   assignment: AssignmentRow;
   week: number;
@@ -53,23 +71,23 @@ export async function getTodayPlan(userId: string): Promise<TodayPlan | null> {
   const isComplete = week > assignment.weeks;
   const isUpcoming = today < assignment.start_date;
   const clampedWeek = Math.min(week, assignment.weeks);
-  const days = await getDaySlots(assignment.mesocycle_id);
+  const [days, doneThisWeek, inProgress] = await Promise.all([
+    getDaySlots(assignment.mesocycle_id),
+    query<{ day_id: string }>(
+      `SELECT day_id FROM workout_sessions
+       WHERE assignment_id = $1 AND week = $2 AND status = 'done'`,
+      [assignment.id, clampedWeek],
+    ),
+    queryOne<SessionRow>(
+      `SELECT s.*, d.name AS day_name, m.name AS mesocycle_name, m.weeks AS total_weeks
+       FROM workout_sessions s JOIN days d ON d.id = s.day_id JOIN mesocycles m ON m.id = s.mesocycle_id
+       WHERE s.assignment_id = $1 AND s.status = 'in_progress'
+       ORDER BY s.started_at DESC LIMIT 1`,
+      [assignment.id],
+    ),
+  ]);
   if (days.length === 0) return null;
-
-  const doneThisWeek = await query<{ day_id: string }>(
-    `SELECT day_id FROM workout_sessions
-     WHERE assignment_id = $1 AND week = $2 AND status = 'done'`,
-    [assignment.id, clampedWeek],
-  );
   const doneSet = new Set(doneThisWeek.map((r) => r.day_id));
-
-  const inProgress = await queryOne<SessionRow>(
-    `SELECT s.*, d.name AS day_name, m.name AS mesocycle_name, m.weeks AS total_weeks
-     FROM workout_sessions s JOIN days d ON d.id = s.day_id JOIN mesocycles m ON m.id = s.mesocycle_id
-     WHERE s.assignment_id = $1 AND s.status = 'in_progress'
-     ORDER BY s.started_at DESC LIMIT 1`,
-    [assignment.id],
-  );
   if (inProgress) {
     const day = days.find((d) => d.dayId === inProgress.day_id) ?? days[0]!;
     const prescriptions = await getPrescriptionsForDay(day.dayId, assignment.id);
@@ -92,18 +110,19 @@ export async function getTodayPlan(userId: string): Promise<TodayPlan | null> {
   const nextDay = days.find((d) => !doneSet.has(d.dayId)) ?? days[0]!;
   const isDeload = clampedWeek >= assignment.weeks;
 
-  const planned = weekComplete || isUpcoming
-    ? null
-    : await queryOne<SessionRow>(
-        `SELECT s.*, d.name AS day_name, m.name AS mesocycle_name, m.weeks AS total_weeks
-         FROM workout_sessions s JOIN days d ON d.id = s.day_id JOIN mesocycles m ON m.id = s.mesocycle_id
-         WHERE s.assignment_id = $1 AND s.day_id = $2 AND s.week = $3
-           AND s.status = 'planned' AND s.date <= $4
-         ORDER BY s.date DESC LIMIT 1`,
-        [assignment.id, nextDay.dayId, clampedWeek, today],
-      );
-
-  const prescriptions = await getPrescriptionsForDay(nextDay.dayId, assignment.id);
+  const [planned, prescriptions] = await Promise.all([
+    weekComplete || isUpcoming
+      ? Promise.resolve(null)
+      : queryOne<SessionRow>(
+          `SELECT s.*, d.name AS day_name, m.name AS mesocycle_name, m.weeks AS total_weeks
+           FROM workout_sessions s JOIN days d ON d.id = s.day_id JOIN mesocycles m ON m.id = s.mesocycle_id
+           WHERE s.assignment_id = $1 AND s.day_id = $2 AND s.week = $3
+             AND s.status = 'planned' AND s.date <= $4
+           ORDER BY s.date DESC LIMIT 1`,
+          [assignment.id, nextDay.dayId, clampedWeek, today],
+        ),
+    getPrescriptionsForDay(nextDay.dayId, assignment.id),
+  ]);
   return {
     assignment,
     week: clampedWeek,
@@ -118,19 +137,3 @@ export async function getTodayPlan(userId: string): Promise<TodayPlan | null> {
   };
 }
 
-export async function getMesocycleVolume(mesocycleId: string): Promise<{ muscle: string; sets: number }[]> {
-  const rows = await query<{ sets: number; primary_muscles: string[] }>(
-    `SELECT p.sets, e.primary_muscles FROM prescriptions p
-     JOIN days d ON d.id = p.day_id
-     JOIN exercises e ON e.id = p.exercise_id
-     WHERE d.mesocycle_id = $1`,
-    [mesocycleId],
-  );
-  const map = new Map<string, number>();
-  for (const r of rows) {
-    for (const m of r.primary_muscles) {
-      map.set(m, (map.get(m) ?? 0) + r.sets);
-    }
-  }
-  return [...map.entries()].map(([muscle, sets]) => ({ muscle, sets })).sort((a, b) => b.sets - a.sets);
-}
