@@ -53,7 +53,7 @@ export default function TermsPage() {
         <li>Do not attempt to access other accounts, workspaces, or data you were not invited to.</li>
         <li>Do not probe, overload, scrape, or disrupt the service or its infrastructure.</li>
         <li>Do not upload unlawful content or use session notes to harass anyone.</li>
-        <li>Invite codes are for the people you intend to train with. Do not publish them publicly.</li>
+        <li>If workspace invites are enabled, invite codes are for the people you intend to train with. Do not publish them publicly.</li>
       </ul>
       <p>
         We may suspend or remove accounts that break these rules or put other

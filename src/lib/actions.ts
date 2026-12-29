@@ -28,6 +28,7 @@ import { ensureBuiltinExercises, createPersonalWorkspace } from './seed';
 import { computeProgression, roundLoad } from './engine/progression';
 import { clientIp, rateLimitDb } from './rate-limit';
 import { isEmailConfigured } from './email';
+import { workspaceInvitesEnabled } from './features';
 import {
   hashAuthToken,
   issueAuthToken,
@@ -770,6 +771,9 @@ export async function createWorkspaceAction(_prev: ActionState, formData: FormDa
 export async function joinWorkspaceAction(_prev: ActionState, formData: FormData): Promise<ActionState> {
   const user = await getAuthUser();
   if (!user) redirect('/login');
+  if (!workspaceInvitesEnabled()) {
+    return { error: 'Workspace invites are disabled right now.' };
+  }
   const ip = await clientIp();
   const byIp = await rateLimitDb(`join:${ip}`, 10, 10 * 60);
   const byUser = await rateLimitDb(`join-user:${user.id}`, 20, 60 * 60);
