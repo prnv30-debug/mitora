@@ -1,5 +1,4 @@
 import type { PoolClient } from 'pg';
-import { cache } from 'react';
 import { query, queryOne, withTx, uid, inviteCode } from './db';
 
 type Ex = { name: string; primary: string[]; secondary: string[]; equipment: string };
@@ -37,20 +36,34 @@ export type ExerciseRow = {
   equipment: string;
 };
 
-export const ensureBuiltinExercises = cache(async (): Promise<void> => {
-  const row = await queryOne<{ c: number }>('SELECT COUNT(*)::int AS c FROM exercises WHERE is_builtin');
-  if ((row?.c ?? 0) >= BUILTIN.length) return;
-  await withTx(async (client) => {
-    for (const ex of BUILTIN) {
-      await client.query(
-        `INSERT INTO exercises (id,workspace_id,name,primary_muscles,secondary_muscles,equipment,is_builtin)
-         VALUES ($1,NULL,$2,$3,$4,$5,true)
-         ON CONFLICT DO NOTHING`,
-        [uid('ex'), ex.name, JSON.stringify(ex.primary), JSON.stringify(ex.secondary), ex.equipment],
-      );
-    }
-  });
-});
+declare global {
+  var __mitoraBuiltinsReady: Promise<void> | undefined;
+}
+
+// Built-in exercises never change after seeding, so check once per server
+// process instead of on every request.
+export function ensureBuiltinExercises(): Promise<void> {
+  if (!globalThis.__mitoraBuiltinsReady) {
+    globalThis.__mitoraBuiltinsReady = (async () => {
+      const row = await queryOne<{ c: number }>('SELECT COUNT(*)::int AS c FROM exercises WHERE is_builtin');
+      if ((row?.c ?? 0) >= BUILTIN.length) return;
+      await withTx(async (client) => {
+        for (const ex of BUILTIN) {
+          await client.query(
+            `INSERT INTO exercises (id,workspace_id,name,primary_muscles,secondary_muscles,equipment,is_builtin)
+             VALUES ($1,NULL,$2,$3,$4,$5,true)
+             ON CONFLICT DO NOTHING`,
+            [uid('ex'), ex.name, JSON.stringify(ex.primary), JSON.stringify(ex.secondary), ex.equipment],
+          );
+        }
+      });
+    })().catch((err) => {
+      globalThis.__mitoraBuiltinsReady = undefined;
+      throw err;
+    });
+  }
+  return globalThis.__mitoraBuiltinsReady;
+}
 
 export async function getBuiltinExercises(): Promise<ExerciseRow[]> {
   const rows = await query<{

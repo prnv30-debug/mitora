@@ -28,11 +28,15 @@ declare global {
   var __mitoraSchemaReady: Promise<void> | undefined;
 }
 
+const parsedPoolMax = Math.trunc(Number(process.env.PGPOOL_MAX));
+
+// Behind a pooler keep this small (for example 1-3 per instance); the pooler
+// holds the real connections to Postgres.
 export const pool =
   globalThis.__mitoraPool ??
   new Pool({
     connectionString: normalizedConnectionString,
-    max: Number(process.env.PGPOOL_MAX ?? 10),
+    max: Number.isFinite(parsedPoolMax) && parsedPoolMax > 0 ? parsedPoolMax : 10,
     idleTimeoutMillis: 30_000,
     connectionTimeoutMillis: 10_000,
   });

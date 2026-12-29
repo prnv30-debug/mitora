@@ -3,11 +3,11 @@ import { notFound } from 'next/navigation';
 import { AppShell } from '@/components/shell';
 import { requireUser } from '@/lib/auth';
 import {
-  getAthleteAdherence,
-  getAssignmentsForWorkspace,
+  getAthleteAdherenceSummary,
+  getAssignmentCompletion,
+  getAssignmentsForAthleteInWorkspace,
   getDays,
   getMesocycles,
-  getSessionsForAssignment,
   getSharedCoachWorkspace,
   getWorkspaceMembers,
   getWorkspaceSessionsForAthlete,
@@ -46,15 +46,13 @@ export default async function CoachAthletePage({
   const ws = await getSharedCoachWorkspace(user.id, athleteId, workspaceId);
   if (!ws) notFound();
 
-  const [workspaces, blocks, members, athleteAssignments, adherence7, adherence28, adherenceAll, recentSessions] =
+  const [workspaces, blocks, members, athleteAssignments, adherence, recentSessions] =
     await Promise.all([
       getWorkspacesForUser(user.id),
       getMesocycles(ws.id),
       getWorkspaceMembers(ws.id),
-      getAssignmentsForWorkspace(ws.id).then((rows) => rows.filter((a) => a.athlete_id === athleteId)),
-      getAthleteAdherence(athleteId, 7),
-      getAthleteAdherence(athleteId, 28),
-      getAthleteAdherence(athleteId, 3650),
+      getAssignmentsForAthleteInWorkspace(athleteId, ws.id),
+      getAthleteAdherenceSummary(athleteId),
       getWorkspaceSessionsForAthlete(athleteId, ws.id, 8),
     ]);
   const member = members.find((m) => m.id === athleteId);
@@ -68,21 +66,21 @@ export default async function CoachAthletePage({
   if (activeAssignment) {
     const today = todayDate();
     const week = getWeekNumber(activeAssignment.start_date, today, activeAssignment.weeks);
-    const [days, sessions] = await Promise.all([
-      getDays(activeAssignment.mesocycle_id),
-      getSessionsForAssignment(activeAssignment.id),
-    ]);
     const isUpcoming = today < activeAssignment.start_date;
     const isComplete = week > activeAssignment.weeks;
     const clampedWeek = Math.min(week, activeAssignment.weeks);
+    const [days, completion] = await Promise.all([
+      getDays(activeAssignment.mesocycle_id),
+      getAssignmentCompletion(activeAssignment.id, clampedWeek),
+    ]);
     activeProgress = {
       week: clampedWeek,
       totalWeeks: Number(activeAssignment.weeks),
       isUpcoming,
       isComplete,
-      doneThisWeek: sessions.filter((s) => s.status === 'done' && s.week === clampedWeek).length,
+      doneThisWeek: completion.doneThisWeek,
       trainingDays: days.length,
-      doneTotal: sessions.filter((s) => s.status === 'done').length,
+      doneTotal: completion.doneTotal,
     };
   }
 
@@ -116,23 +114,23 @@ export default async function CoachAthletePage({
       <div className="readout">
         <div className="readout-cell">
           <div className="readout-k">Sessions · 7 days</div>
-          <div className="readout-v">{String(adherence7.thisWeek).padStart(2, '0')}</div>
+          <div className="readout-v">{String(adherence.week).padStart(2, '0')}</div>
           <div className="readout-sub">Completed</div>
         </div>
         <div className="readout-cell">
           <div className="readout-k">Sessions · 28 days</div>
-          <div className="readout-v">{String(adherence28.doneCount).padStart(2, '0')}</div>
+          <div className="readout-v">{String(adherence.month).padStart(2, '0')}</div>
           <div className="readout-sub">Completed</div>
         </div>
         <div className="readout-cell">
           <div className="readout-k">Total done</div>
-          <div className="readout-v">{String(adherenceAll.doneCount).padStart(2, '0')}</div>
+          <div className="readout-v">{String(adherence.allTime).padStart(2, '0')}</div>
           <div className="readout-sub">All time</div>
         </div>
         <div className="readout-cell">
           <div className="readout-k">Last session</div>
           <div className="readout-v" style={{ fontSize: 24, paddingTop: 6 }}>
-            {adherenceAll.lastDate ? fmtDate(adherenceAll.lastDate) : '—'}
+            {adherence.lastDate ? fmtDate(adherence.lastDate) : '—'}
           </div>
           <div className="readout-sub">Completed</div>
         </div>

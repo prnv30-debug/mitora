@@ -88,9 +88,9 @@ export default function LedgerSections() {
         <div className={styles.stripTop}>
           <span>
             <i className={styles.liveDot} aria-hidden="true" />
-            Ledger telemetry — all time
+            Ledger preview — sample data
           </span>
-          <span>Verified entries / kg moved</span>
+          <span>Illustrative entries / kg moved</span>
         </div>
         <div className={styles.stats}>
           {stats.map((stat, index) => (
@@ -217,8 +217,9 @@ export default function LedgerSections() {
             <h2 id="receipts-title" className={styles.h2}>Results, not resolutions.</h2>
           </div>
           <p className={styles.headBody}>
-            Three lifters, three written blocks, one protocol. Deltas are best
-            estimated 1RM from the first exposure to the most recent.
+            An illustrative sample: three lifters, three written blocks, one
+            protocol. Deltas are estimated 1RM from the first exposure to the
+            most recent.
           </p>
         </header>
 
@@ -230,7 +231,7 @@ export default function LedgerSections() {
               data-reveal="up"
             >
               <div className={styles.receiptTop}>
-                <span>Ledger entry</span>
+                <span>Sample ledger entry</span>
                 <span>№ 0{index + 1}</span>
               </div>
               <div className={styles.receiptResult}>{receipt.result}</div>

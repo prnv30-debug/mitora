@@ -1,5 +1,5 @@
 import { createHash, randomBytes } from 'node:crypto';
-import { uid, withTx } from './db';
+import { queryOne, uid, withTx } from './db';
 import { emailSiteUrl, escapeHtml, sendEmail } from './email';
 
 export type AuthTokenPurpose = 'reset' | 'verify';
@@ -11,6 +11,16 @@ const TOKEN_TTL_SECONDS: Record<AuthTokenPurpose, number> = {
 
 export function hashAuthToken(token: string): string {
   return createHash('sha256').update(token).digest('hex');
+}
+
+// Read-only check used when opening an email link, before showing the form.
+export async function isValidAuthToken(token: string, purpose: AuthTokenPurpose): Promise<boolean> {
+  const row = await queryOne<{ ok: number }>(
+    `SELECT 1 AS ok FROM auth_tokens
+     WHERE token_hash = $1 AND purpose = $2 AND expires_at > now()`,
+    [hashAuthToken(token), purpose],
+  );
+  return row !== null;
 }
 
 export async function issueAuthToken(userId: string, purpose: AuthTokenPurpose): Promise<string> {

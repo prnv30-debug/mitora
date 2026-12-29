@@ -46,7 +46,8 @@ npm run dev          # http://localhost:3000
 ```
 
 The schema is also applied on server boot via `src/instrumentation.ts`
-(`ensureSchema`), and built-in exercises are seeded lazily.
+(`ensureSchema`), and built-in exercises are seeded lazily. Expired auth rows
+are deleted on boot, on login, and daily by the cleanup job described below.
 
 ### Email delivery (optional)
 
@@ -102,6 +103,7 @@ The app does not upload source maps or session replays.
 | `npm run test:csp` | 54-check header/CSP/nonce plus headless Chrome hydration and console check |
 | `npm run test:email` | 49-check email auth E2E on an isolated local server with a mocked Resend API (requires `npm run build`; local DB only) |
 | `npm run db:migrate` | Apply `db/schema.sql` |
+| `npm run db:cleanup` | Delete expired sessions, auth tokens, 2FA challenges, and old rate-limit rows |
 
 ## Deploying
 
@@ -122,6 +124,47 @@ schema checks work in serverless functions, and sets security headers
 (nosniff, frame deny, referrer policy, permissions policy, HSTS).
 `/api/health` reports database connectivity. `/api/export` returns the signed-in
 athlete's sets as CSV. Expired auth sessions are pruned on boot and on login.
+
+### Scheduled auth cleanup
+
+`vercel.json` schedules `/api/cron/cleanup` every day at 03:00 UTC. The route
+requires `Authorization: Bearer $CRON_SECRET`; Vercel sends it automatically
+when the server-only `CRON_SECRET` variable is set. Without `CRON_SECRET` the
+route returns `401` and deletes nothing. You can also run the same cleanup
+anytime with `npm run db:cleanup`. The job deletes expired rows from
+`sessions_auth`, `auth_tokens`, and `two_factor_challenges`, plus rate-limit
+rows older than one day. It never touches user, workout, or plan data.
+
+## Scaling
+
+1. **App servers:** Vercel adds serverless instances as traffic grows. The app
+   keeps no required state in memory: sessions, auth tokens, 2FA challenges,
+   and rate limits live in Postgres, so several instances work together.
+2. **Database connections:** serverless functions open many short connections.
+   Use your provider's pooled connection string for `DATABASE_URL` (for example
+   the Neon pooler) and the direct connection only for `db:migrate`. Set
+   `PGPOOL_MAX` to a small number per instance behind a pooler (default 10).
+3. **Migrations:** run `npm run db:migrate` against the direct database URL
+   before each production deploy. The boot-time `ensureSchema` fallback still
+   applies missing tables safely, but deploy-time migrations keep startup fast.
+4. **Email delivery:** verify your own domain with Resend or Brevo and set
+   `EMAIL_FROM`, `EMAIL_SITE_URL`, and the provider key. Shared test senders
+   only reach the account owner.
+5. **Database capacity:** Postgres is the first limit. Use indexes already in
+   `db/schema.sql`, add a read replica for heavy read traffic, and keep Neon
+   backups/point-in-time recovery on.
+6. **Rate limits:** limits are shared through Postgres. If login or sign-up
+   traffic becomes very high, move rate limits to a fast shared store such as
+   Redis and keep Postgres for accounts and sessions.
+7. **Password hashing:** bcrypt cost 12 uses CPU on purpose. If sign-in CPU
+   becomes a bottleneck, add a dedicated auth service or more server capacity.
+   Do not lower the cost to gain speed.
+8. **Monitoring:** keep the uptime workflow on, set `SENTRY_DSN` for error
+   reports, and check `/api/health` and Vercel function logs after changes.
+9. **Cleanup and backups:** keep the daily cron job enabled (`CRON_SECRET` set)
+   and take a manual Neon snapshot or `pg_dump` before schema changes.
+10. **Secrets:** keep keys in Vercel environment variables and rotate database,
+    email, `CRON_SECRET`, and signing secrets if they leak. See `RUNBOOK.md`.
 
 SEO: `metadataBase` comes from `NEXT_PUBLIC_SITE_URL`, falling back to
 `VERCEL_PROJECT_PRODUCTION_URL` (or localhost). `app/robots.ts`,
@@ -146,7 +189,7 @@ monitors production health and security headers.
 Security reports: see [SECURITY.md](SECURITY.md) or the WhatsApp link in the app footer.
 
 - **Access control** — every workspace, block, assignment, session, set and export query is scoped to the signed-in user's membership or athlete id; personal workspaces stay primary in navigation; role checks require `coach` for building/assigning blocks and hide emails/invite codes from athletes
-- **Sessions & passwords** — bcrypt cost 12, dummy-hash comparison for unknown emails (no timing enumeration), session rotation on login and signed-in password change (current password verified, hash updated by a guarded transaction, all other sessions and auth tokens revoked), random session cookies stored only as SHA-256 hashes (legacy sessions upgrade in place), httpOnly/Secure/SameSite=Lax cookie, expired-session cleanup, sanitized user-agent (capped 512 chars, never rendered raw) and throttled last-seen timestamps for the Settings device list; session revocation is scoped to the signed-in user
+- **Sessions & passwords** — bcrypt cost 12, dummy-hash comparison for unknown emails (no timing enumeration), session rotation on login and signed-in password change (current password verified, hash updated by a guarded transaction, all other sessions and auth tokens revoked), password policy rejects common passwords, repeated characters, simple sequences, and passwords matching the account name or email, random session cookies stored only as SHA-256 hashes (legacy sessions upgrade in place), httpOnly/Secure/SameSite=Lax cookie, expired-session cleanup, sanitized user-agent (capped 512 chars, never rendered raw) and throttled last-seen timestamps for the Settings device list; session revocation is scoped to the signed-in user
 - **Two-factor authentication (TOTP)** — optional per-account TOTP (RFC 6238 SHA-1, 6 digits, 30-second period, ±1-step window with last-used-step replay guard); setup requires the current password, expires in 10 minutes, renders a server-generated QR/manual key, and returns 8 SHA-256-hashed single-use recovery codes once; password login creates a short-lived hash-only challenge (`mitora_2fa`) and never a full session until a TOTP or recovery code succeeds; five failed attempts lock a challenge, challenges expire after 10 minutes, and disable requires the current password plus an authenticator or recovery code and clears recovery codes and outstanding challenges; password resets keep 2FA enabled and clear pending setup/challenges
 - **Rate limiting** — atomic Postgres upsert (`rate_limits`, hashed keys) on register, login (IP + account + pair), password-reset requests (IP + email), reset/verification consumption and resends, signed-in password changes, 2FA setup/enable/disable and verification (IP + account), invite joins, block building, block editing/renaming, assignment, set logging, export, account deletion, and enabled client-error reports (20 per 10 minutes per IP); per-instance memory fallback if the DB is unreachable
 - **Error monitoring** — optional server-only `SENTRY_DSN`; server reports contain sanitized error/route metadata, and browser reports are accepted only same-origin as JSON up to 8 KiB with schema/sanitization checks; request headers, cookies, user/workspace identifiers, IPs, and query strings are excluded, while emails, credentials, secret-like values, and query values are redacted and field lengths capped; Sentry delivery times out after 2.5 seconds and never surfaces to users; browser reporting dedupes for 10 seconds and caps concurrent requests at 4
@@ -161,7 +204,8 @@ Operational notes: secrets stay in Vercel env vars (`.env*` is gitignored); rota
 ## Structure
 
 - `db/schema.sql` — canonical schema
-- `scripts/migrate.mjs` — migration runner
+- `scripts/migrate.mjs`, `scripts/cleanup.mjs` — migration runner and expired-auth cleanup
+- `src/lib/cleanup.ts`, `src/app/api/cron/cleanup/route.ts` — scheduled cleanup logic and protected cron route (set `CRON_SECRET`)
 - `scripts/security-e2e.mjs`, `scripts/email-e2e.mjs`, `scripts/csp-check.mjs` — security, email auth, and CSP regression suites
 - `RUNBOOK.md` — deploy/rollback, backup/restore, secrets rotation, incident checklist
 - `src/lib/db.ts` — pool, query helpers, transactions, `ensureSchema`

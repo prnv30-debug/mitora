@@ -45,9 +45,19 @@ export function isEmailConfigured(): boolean {
   return emailConfig() !== null;
 }
 
+function safeHttpUrl(raw: string): string | null {
+  try {
+    const url = new URL(raw.trim());
+    if (url.protocol !== 'http:' && url.protocol !== 'https:') return null;
+    return raw.trim().replace(/\/+$/, '');
+  } catch {
+    return null;
+  }
+}
+
 export function emailSiteUrl(): string {
-  const raw = (process.env.EMAIL_SITE_URL?.trim() || SITE_URL).trim();
-  return raw.replace(/\/+$/, '');
+  const configured = process.env.EMAIL_SITE_URL?.trim();
+  return (configured && safeHttpUrl(configured)) || safeHttpUrl(SITE_URL) || 'http://localhost:3000';
 }
 
 export function escapeHtml(value: string): string {

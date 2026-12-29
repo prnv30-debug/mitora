@@ -1,6 +1,6 @@
 import { AppShell } from '@/components/shell';
 import { requireUser } from '@/lib/auth';
-import { getWorkspacesForUser, getAssignmentsForWorkspace, getWorkspaceMembers, getAthleteAdherence } from '@/lib/queries';
+import { getWorkspacesForUser, getAssignmentsForWorkspace, getWorkspaceMembers, getWorkspaceAdherence } from '@/lib/queries';
 import { fmtDate, initials } from '@/lib/format';
 import { WorkspaceForms } from './workspace-forms';
 import { InviteCopy } from './invite-copy';
@@ -40,11 +40,16 @@ export default async function CoachPage({
     );
   }
 
-  const members = await getWorkspaceMembers(ws.id);
-  const assignments = await getAssignmentsForWorkspace(ws.id);
+  const [members, assignments, adherence] = await Promise.all([
+    getWorkspaceMembers(ws.id),
+    getAssignmentsForWorkspace(ws.id),
+    getWorkspaceAdherence(ws.id),
+  ]);
   const activeAssignments = assignments.filter((a) => a.active);
-  const adherence = await Promise.all(members.map((m) => getAthleteAdherence(m.id)));
-  const roster = members.map((m, i) => ({ ...m, ...adherence[i] }));
+  const roster = members.map((m) => ({
+    ...m,
+    ...(adherence.get(m.id) ?? { doneCount: 0, thisWeek: 0, lastDate: null }),
+  }));
   const teamWeek = roster.reduce((n, m) => n + m.thisWeek, 0);
 
   return (

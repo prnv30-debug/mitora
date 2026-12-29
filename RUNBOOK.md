@@ -126,9 +126,33 @@ Server errors are sent through Next.js request instrumentation, and browser erro
 
 Verify on a preview deployment (never by causing real production errors): trigger a controlled server and browser error, confirm both appear redacted in the Sentry project, and confirm alerts are configured. With no DSN, `/api/client-errors` returns `204` after validation and makes no external request. To disable monitoring, remove `SENTRY_DSN` from Vercel and redeploy. If the Sentry key is abused, rotate the client key in Sentry, update `SENTRY_DSN`, and redeploy; also review Vercel function logs for unrelated failures because monitoring transport errors are intentionally silent.
 
+## Scheduled auth cleanup
+
+`vercel.json` runs `/api/cron/cleanup` daily at 03:00 UTC. Set a long random `CRON_SECRET` in Vercel production (server-only) and redeploy. Vercel sends `Authorization: Bearer $CRON_SECRET` with the cron request; without the variable or with a wrong header the route returns `401`. The job deletes expired `sessions_auth`, `auth_tokens`, and `two_factor_challenges` rows plus `rate_limits` rows older than one day.
+
+Check it manually after a deploy (use the real secret from Vercel, never commit it):
+
+```bash
+curl -s -H "Authorization: Bearer $CRON_SECRET" https://mitora-weld.vercel.app/api/cron/cleanup
+# {"ok":true,"deleted":{"sessions":0,"tokens":0,"challenges":0,"rateLimits":0}}
+curl -s -o /dev/null -w '%{http_code}\n' https://mitora-weld.vercel.app/api/cron/cleanup   # 401
+```
+
+You can also run the same cleanup against a database URL with `npm run db:cleanup`. This only removes expired auth rows; it never deletes users, workouts, or plans.
+
+## Scaling
+
+- **Connections:** use the provider's pooled connection string for `DATABASE_URL` in Vercel and the direct URL only for `npm run db:migrate`. Set `PGPOOL_MAX` small (1-3) behind a pooler. The app already reuses one pool per instance and works across multiple instances because sessions, tokens, and rate limits live in Postgres.
+- **Migrations:** run `npm run db:migrate` before each production deploy. `ensureSchema` on boot still adds missing tables as a safe fallback.
+- **Database:** Neon is the first limit as traffic grows. Keep the schema indexes, add a read replica if dashboards get slow, and stay on a paid Neon plan for longer restore history and scheduled backups.
+- **Email:** verify a sending domain in Resend or Brevo so links work for all users, set `EMAIL_FROM` and `EMAIL_SITE_URL`, then redeploy.
+- **Rate limits:** Postgres-backed limits work for many instances. At very high login traffic, move limits to a shared fast store such as Redis.
+- **CPU:** bcrypt cost 12 is intentional. Scale server capacity or move auth to a dedicated service before lowering the cost.
+- **Monitoring:** keep the uptime workflow, set `SENTRY_DSN` for errors, and watch `/api/health`, Vercel function logs, and the daily cleanup response.
+
 ## Secrets and sessions
 
-- Only `DATABASE_URL`, optional non-secret site URL configuration, email provider settings, and optional `SENTRY_DSN` live in Vercel env vars. TOTP 2FA and active-session management need no external keys. `.env*`, `backups/`, and `*.dump` are gitignored.
+- Only `DATABASE_URL`, optional non-secret site URL configuration, email provider settings, `CRON_SECRET`, and optional `SENTRY_DSN` live in Vercel env vars. TOTP 2FA and active-session management need no external keys. `.env*`, `backups/`, and `*.dump` are gitignored.
 - If the database URL leaks: rotate the role password in Neon (or create a new role/database branch), update `DATABASE_URL` in Vercel production, redeploy, and revoke old credentials.
 - Force logout every account (compromise response): `DELETE FROM sessions_auth;`
 - Invalidate outstanding 2FA login challenges: `DELETE FROM two_factor_challenges;`
@@ -157,3 +181,4 @@ Vercel's free Firewall layer has automatic DDoS mitigations/active mitigations o
 - Neon Free's 6-hour instant restore is automatic; take a manual snapshot (1 allowed) or local `pg_dump` before risky changes. Longer PITR windows and scheduled snapshots are paid-plan features.
 - Create a Sentry project, set `SENTRY_DSN` in Vercel, and configure error alerts.
 - Configure a sender that can reach arbitrary users for password reset and email verification: verify a domain in Resend, or create a free Brevo account and verify a single sender address, then set the env vars above and redeploy. The Resend key currently held is restricted/send-only and has no verified domain.
+- Set `CRON_SECRET` in Vercel production so the daily cleanup route accepts only Vercel's cron request.
