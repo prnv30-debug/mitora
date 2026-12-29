@@ -2,7 +2,7 @@ import Link from 'next/link';
 import { AppShell } from '@/components/shell';
 import { requireUser } from '@/lib/auth';
 import { getWorkspacesForUser, getMesocycles, getAssignmentsForWorkspace } from '@/lib/queries';
-import { getDaySlots } from '@/lib/program';
+import { getDaySlotsForMesocycles } from '@/lib/program';
 import { ensureBuiltinExercises } from '@/lib/seed';
 import { fmtDate } from '@/lib/format';
 import { WorkspaceSwitcher } from '@/components/workspace-switcher';
@@ -34,12 +34,13 @@ export default async function PlanPage({
     );
   }
 
-  const mesocycles = await getMesocycles(ws.id);
-  const assignments = await getAssignmentsForWorkspace(ws.id);
+  const [mesocycles, assignments] = await Promise.all([
+    getMesocycles(ws.id),
+    getAssignmentsForWorkspace(ws.id),
+  ]);
   const active = assignments.filter((a) => a.active);
-  const slotLists = await Promise.all(mesocycles.map((m) => getDaySlots(m.id)));
-  const slotsByMeso = new Map(mesocycles.map((m, i) => [m.id, slotLists[i]]));
-  const daysTotal = slotLists.reduce((n, d) => n + d.length, 0);
+  const slotsByMeso = await getDaySlotsForMesocycles(mesocycles.map((m) => m.id));
+  const daysTotal = [...slotsByMeso.values()].reduce((n, d) => n + d.length, 0);
 
   return (
     <AppShell active="/plan">

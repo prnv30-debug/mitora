@@ -1,4 +1,3 @@
-import path from "node:path";
 import type { NextConfig } from "next";
 
 const securityHeaders = [
@@ -21,14 +20,11 @@ const securityHeaders = [
 
 const nextConfig: NextConfig = {
   poweredByHeader: false,
-  turbopack: {
-    root: path.resolve(process.cwd()),
-    rules: {
-      "*.css": {
-        loaders: ["@tailwindcss/turbopack"],
-        as: "*.css",
-      },
-    },
+  // Keep Next.js from writing agent instructions into the repository.
+  agentRules: false,
+  experimental: {
+    agentUpgrade: false,
+    agentFeedback: false,
   },
   outputFileTracingIncludes: {
     "/*": ["./db/schema.sql"],
@@ -38,6 +34,10 @@ const nextConfig: NextConfig = {
       {
         source: "/(.*)",
         headers: securityHeaders,
+      },
+      {
+        source: "/_next/static/:path*",
+        headers: [{ key: "Cache-Control", value: "public, max-age=31536000, immutable" }],
       },
     ];
   },

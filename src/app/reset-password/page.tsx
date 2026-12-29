@@ -1,6 +1,7 @@
 import type { Metadata } from 'next';
 import Link from 'next/link';
 import { AuthFrame } from '@/components/auth-frame';
+import { isValidAuthToken } from '@/lib/email-auth';
 import { ResetPasswordForm } from './reset-form';
 
 export const metadata: Metadata = {
@@ -17,7 +18,8 @@ export default async function ResetPasswordPage({
   searchParams: Promise<{ token?: string }>;
 }) {
   const { token } = await searchParams;
-  const validToken = typeof token === 'string' && tokenPattern.test(token);
+  const validToken = typeof token === 'string' && tokenPattern.test(token)
+    && (await isValidAuthToken(token, 'reset'));
 
   return (
     <AuthFrame
@@ -29,11 +31,11 @@ export default async function ResetPasswordPage({
       title="Set new password"
       sub="Choose a new password for your Mitora account."
     >
-      {validToken ? (
+      {validToken && token ? (
         <ResetPasswordForm token={token} />
       ) : (
         <div className="banner-error" role="alert">
-          This password reset link is invalid or incomplete. Request a new one.
+          This password reset link is invalid or has expired. Request a new one.
         </div>
       )}
       <p className="auth-alt">

@@ -217,6 +217,17 @@ CREATE INDEX IF NOT EXISTS idx_setlogs_prescription ON set_logs(prescription_id)
 CREATE INDEX IF NOT EXISTS idx_setlogs_session_exercise ON set_logs(session_exercise_id);
 CREATE INDEX IF NOT EXISTS idx_sessions_auth_expires ON sessions_auth(expires_at);
 
+-- Indexes for the hot read paths (dashboards, workout logging, rosters, plans).
+CREATE INDEX IF NOT EXISTS idx_mesocycles_workspace ON mesocycles(workspace_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_days_meso_order ON days(mesocycle_id, order_index);
+CREATE INDEX IF NOT EXISTS idx_rx_day_order ON prescriptions(day_id, order_index);
+CREATE INDEX IF NOT EXISTS idx_assign_meso_active ON assignments(mesocycle_id, active);
+CREATE INDEX IF NOT EXISTS idx_ws_athlete_status_date ON workout_sessions(athlete_id, status, date);
+CREATE INDEX IF NOT EXISTS idx_ws_athlete_done_date ON workout_sessions(athlete_id, date) WHERE status = 'done';
+CREATE INDEX IF NOT EXISTS idx_ws_assign_week_status ON workout_sessions(assignment_id, week, status);
+CREATE INDEX IF NOT EXISTS idx_setlogs_exercise_session ON set_logs(exercise_id, session_id) WHERE completed;
+CREATE INDEX IF NOT EXISTS idx_setlogs_prescription_session ON set_logs(prescription_id, session_id) WHERE completed;
+
 CREATE TABLE IF NOT EXISTS rate_limits (
   key text PRIMARY KEY,
   count integer NOT NULL,

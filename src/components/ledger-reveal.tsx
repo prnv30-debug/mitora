@@ -4,13 +4,18 @@ import { useEffect, useRef } from 'react';
 import type { ReactNode } from 'react';
 
 const STAGGER_MS = 70;
+const formatters = new Map<number, Intl.NumberFormat>();
 
 function formatCount(value: number, decimals: number, suffix: string) {
-  const text = new Intl.NumberFormat('en-US', {
-    minimumFractionDigits: decimals,
-    maximumFractionDigits: decimals,
-  }).format(value);
-  return `${text}${suffix}`;
+  let formatter = formatters.get(decimals);
+  if (!formatter) {
+    formatter = new Intl.NumberFormat('en-US', {
+      minimumFractionDigits: decimals,
+      maximumFractionDigits: decimals,
+    });
+    formatters.set(decimals, formatter);
+  }
+  return `${formatter.format(value)}${suffix}`;
 }
 
 export default function LedgerReveal({ children }: { children: ReactNode }) {

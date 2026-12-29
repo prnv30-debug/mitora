@@ -48,6 +48,7 @@ export function ExercisePicker({
     const muscles = new Set<string>();
     for (const ex of exercises) {
       for (const m of ex.primary) muscles.add(m);
+      for (const m of ex.secondary) muscles.add(m);
     }
     return FILTERS.filter((f) => f === 'all' || muscles.has(f));
   }, [exercises]);

@@ -40,7 +40,7 @@ export function LegalLayout({
       </main>
 
       <footer className="lp-foot">
-        <span>Mitora® · Training Ledger · 2026</span>
+        <span>Mitora · Training Ledger · 2026</span>
         <nav className="lp-foot-links" aria-label="Footer">
           <Link href="/">Home</Link>
           <Link href="/privacy">Privacy</Link>

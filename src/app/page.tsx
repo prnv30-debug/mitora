@@ -49,7 +49,7 @@ export default async function Home({
       </main>
 
       <footer className="lp-foot">
-        <span>Mitora® · Training Ledger · 2026</span>
+        <span>Mitora · Training Ledger · 2026</span>
         <nav className="lp-foot-links" aria-label="Footer">
           <a href="#protocol">Protocol</a>
           <a href="#receipts">Receipts</a>

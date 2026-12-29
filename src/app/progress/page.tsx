@@ -6,7 +6,6 @@ import {
   getWeeklyVolume,
   getRecentSessions,
   getE1RMHistory,
-  getExerciseBestE1RM,
   getTrackedExercises,
 } from '@/lib/queries';
 import { fmtKg, fmtDate, muscleLabel } from '@/lib/format';
@@ -91,13 +90,9 @@ export default async function ProgressPage({
   ]);
   const sessions = recentAll.filter((s) => s.status !== 'planned').slice(0, 10);
   const selected = tracked.find((t) => t.id === exercise) ?? tracked[0] ?? null;
-  const [historyDesc, best] = selected
-    ? await Promise.all([
-        getE1RMHistory(user.id, selected.id, 10),
-        getExerciseBestE1RM(user.id, selected.id),
-      ])
-    : [[], 0];
+  const historyDesc = selected ? await getE1RMHistory(user.id, selected.id, 10) : [];
   const history = [...historyDesc].reverse();
+  const best = selected?.best_e1rm ?? 0;
 
   return (
     <AppShell active="/progress">
