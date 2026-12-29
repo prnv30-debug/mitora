@@ -360,7 +360,13 @@ try {
 
   r = await A.req('/coach');
   const inviteCode = /<div class="invite-code">([^<]+)<\/div>/.exec(r.text)?.[1] ?? '';
-  ok('invite code is 12 lowercase alnum chars', /^[a-z0-9]{12}$/.test(inviteCode), inviteCode);
+  const invitesEnabled = r.text.includes('name="inviteCode"');
+  if (invitesEnabled) {
+    ok('invite code is 12 lowercase alnum chars', /^[a-z0-9]{12}$/.test(inviteCode), inviteCode);
+  } else {
+    const storedCode = (await db.query('SELECT invite_code FROM workspaces WHERE id = $1', [wsA])).rows[0]?.invite_code ?? '';
+    ok('coach page hides the stored invite code while invites are disabled', /^[a-z0-9]{12}$/.test(storedCode) && !r.text.includes(storedCode) && inviteCode === '', storedCode);
+  }
   ok('coach roster shows emails', r.text.includes('<th>Email</th>'));
 
   // --- Login enumeration + rate limit ---
@@ -419,13 +425,24 @@ try {
   ok('third user registered', r.status === 303, `${r.status}`);
   const rowC = await db.query('SELECT id FROM users WHERE email = $1', [EMAIL_C]);
   const idC = rowC.rows[0].id;
-  r = await submit(C, '/coach', 'name="inviteCode"', { inviteCode });
-  ok('athlete joins workspace with invite code', r.status === 303 && r.location.includes('/today'), `${r.status} ${r.location}`);
-  const mem = await db.query('SELECT role FROM memberships WHERE workspace_id = $1 AND user_id = $2', [wsA, idC]);
-  ok('joined member has athlete role', mem.rows[0]?.role === 'athlete', JSON.stringify(mem.rows));
-  r = await submit(C, '/coach', 'name="inviteCode"', { inviteCode });
-  const memCount = (await db.query('SELECT count(*)::int AS n FROM memberships WHERE workspace_id = $1 AND user_id = $2', [wsA, idC])).rows[0].n;
-  ok('reusing an invite code keeps one membership', r.status === 303 && memCount === 1, `${r.status} count=${memCount}`);
+  if (invitesEnabled) {
+    r = await submit(C, '/coach', 'name="inviteCode"', { inviteCode });
+    ok('athlete joins workspace with invite code', r.status === 303 && r.location.includes('/today'), `${r.status} ${r.location}`);
+    const mem = await db.query('SELECT role FROM memberships WHERE workspace_id = $1 AND user_id = $2', [wsA, idC]);
+    ok('joined member has athlete role', mem.rows[0]?.role === 'athlete', JSON.stringify(mem.rows));
+    r = await submit(C, '/coach', 'name="inviteCode"', { inviteCode });
+    const memCount = (await db.query('SELECT count(*)::int AS n FROM memberships WHERE workspace_id = $1 AND user_id = $2', [wsA, idC])).rows[0].n;
+    ok('reusing an invite code keeps one membership', r.status === 303 && memCount === 1, `${r.status} count=${memCount}`);
+  } else {
+    r = await C.req('/coach');
+    ok('join form and invite code are hidden while invites are disabled', r.status === 200 && !r.text.includes('name="inviteCode"') && !r.text.includes('invite-code'), `status ${r.status}`);
+    await db.query(
+      "INSERT INTO memberships (id,workspace_id,user_id,role) VALUES ($1,$2,$3,'athlete')",
+      [`mem-${RUN}-c`, wsA, idC],
+    );
+    const mem = await db.query('SELECT role FROM memberships WHERE workspace_id = $1 AND user_id = $2', [wsA, idC]);
+    ok('joined member has athlete role', mem.rows[0]?.role === 'athlete', JSON.stringify(mem.rows));
+  }
 
   // --- Athlete can view block but cannot assign or build ---
   r = await C.req(`/plan/${blockId}`);

@@ -6,6 +6,7 @@ import { WorkspaceForms } from './workspace-forms';
 import { InviteCopy } from './invite-copy';
 import Link from 'next/link';
 import { WorkspaceSwitcher } from '@/components/workspace-switcher';
+import { workspaceInvitesEnabled } from '@/lib/features';
 
 export default async function CoachPage({
   searchParams,
@@ -15,6 +16,7 @@ export default async function CoachPage({
   const user = await requireUser();
   const { workspace: requestedWorkspace } = await searchParams;
   const workspaceId = Array.isArray(requestedWorkspace) ? requestedWorkspace[0] : requestedWorkspace;
+  const invitesEnabled = workspaceInvitesEnabled();
   const workspaces = await getWorkspacesForUser(user.id);
   const ws = workspaces.find((w) => w.id === workspaceId) ?? workspaces[0];
 
@@ -30,12 +32,13 @@ export default async function CoachPage({
             <p className="eyebrow">Team setup</p>
             <h1 className="page-title">Start a <span className="accent">team.</span></h1>
             <p className="page-sub">
-              Create a workspace for your athletes, or join one with an invite
-              code. Every workspace keeps its own blocks and roster.
+              Create a workspace for your athletes. Workspace invites are off
+              right now, so new members cannot join with a code. Every
+              workspace keeps its own blocks and roster.
             </p>
           </div>
         </div>
-        <WorkspaceForms />
+        <WorkspaceForms invitesEnabled={invitesEnabled} />
       </AppShell>
     );
   }
@@ -67,8 +70,10 @@ export default async function CoachPage({
           <h1 className="page-title">The <span className="accent">team.</span></h1>
           <p className="page-sub">
             Everyone in this workspace, their current block and recent
-            adherence. Invite athletes with the code — assignments are made from
-            the block page.
+            adherence.{' '}
+            {invitesEnabled
+              ? 'Invite athletes with the code — assignments are made from the block page.'
+              : 'Assignments are made from the block page.'}
           </p>
         </div>
       </div>
@@ -96,7 +101,7 @@ export default async function CoachPage({
         </div>
       </div>
 
-      {ws.role === 'coach' && (
+      {ws.role === 'coach' && invitesEnabled && (
         <div style={{ marginTop: 16 }}>
           <InviteCopy code={ws.invite_code} />
         </div>
@@ -198,7 +203,7 @@ export default async function CoachPage({
           <span className="sec-meta">Create · join</span>
         </div>
         <div style={{ marginTop: 16 }}>
-          <WorkspaceForms compact />
+          <WorkspaceForms compact invitesEnabled={invitesEnabled} />
         </div>
       </section>
     </AppShell>

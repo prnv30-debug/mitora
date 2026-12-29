@@ -28,8 +28,8 @@ export default async function NewMesocyclePage({
         <div className="empty" style={{ marginTop: 16 }}>
           <h2 className="empty-title">Set up a workspace first</h2>
           <p className="empty-sub" style={{ maxWidth: 460, margin: '0 auto 18px' }}>
-            Blocks belong to a workspace. Create your own or join one with an
-            invite code, then come back to the builder.
+            Blocks belong to a workspace. Create your own from the Coach page,
+            then come back to the builder.
           </p>
           <Link href="/coach" className="btn btn-primary">Go to coach</Link>
         </div>

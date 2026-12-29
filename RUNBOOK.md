@@ -126,6 +126,15 @@ Server errors are sent through Next.js request instrumentation, and browser erro
 
 Verify on a preview deployment (never by causing real production errors): trigger a controlled server and browser error, confirm both appear redacted in the Sentry project, and confirm alerts are configured. With no DSN, `/api/client-errors` returns `204` after validation and makes no external request. To disable monitoring, remove `SENTRY_DSN` from Vercel and redeploy. If the Sentry key is abused, rotate the client key in Sentry, update `SENTRY_DSN`, and redeploy; also review Vercel function logs for unrelated failures because monitoring transport errors are intentionally silent.
 
+## Workspace invites (off by default)
+
+Workspace join-by-invite is disabled unless `WORKSPACE_INVITES_ENABLED=1` is set
+as a server-only variable in Vercel. While off, the Coach page hides invite
+codes and the join form, and join requests are rejected. Personal workspaces,
+workspace creation, and assignments still work. To enable invites, set the
+variable and redeploy; no database change is needed. Invite codes stay in the
+database and are not deleted.
+
 ## Scheduled auth cleanup
 
 `vercel.json` runs `/api/cron/cleanup` daily at 03:00 UTC. Set a long random `CRON_SECRET` in Vercel production (server-only) and redeploy. Vercel sends `Authorization: Bearer $CRON_SECRET` with the cron request; without the variable or with a wrong header the route returns `401`. The job deletes expired `sessions_auth`, `auth_tokens`, and `two_factor_challenges` rows plus `rate_limits` rows older than one day.
@@ -152,7 +161,7 @@ You can also run the same cleanup against a database URL with `npm run db:cleanu
 
 ## Secrets and sessions
 
-- Only `DATABASE_URL`, optional non-secret site URL configuration, email provider settings, `CRON_SECRET`, and optional `SENTRY_DSN` live in Vercel env vars. TOTP 2FA and active-session management need no external keys. `.env*`, `backups/`, and `*.dump` are gitignored.
+- Only `DATABASE_URL`, optional non-secret site URL configuration, optional `WORKSPACE_INVITES_ENABLED`, email provider settings, `CRON_SECRET`, and optional `SENTRY_DSN` live in Vercel env vars. TOTP 2FA and active-session management need no external keys. `.env*`, `backups/`, and `*.dump` are gitignored.
 - If the database URL leaks: rotate the role password in Neon (or create a new role/database branch), update `DATABASE_URL` in Vercel production, redeploy, and revoke old credentials.
 - Force logout every account (compromise response): `DELETE FROM sessions_auth;`
 - Invalidate outstanding 2FA login challenges: `DELETE FROM two_factor_challenges;`
@@ -181,4 +190,4 @@ Vercel's free Firewall layer has automatic DDoS mitigations/active mitigations o
 - Neon Free's 6-hour instant restore is automatic; take a manual snapshot (1 allowed) or local `pg_dump` before risky changes. Longer PITR windows and scheduled snapshots are paid-plan features.
 - Create a Sentry project, set `SENTRY_DSN` in Vercel, and configure error alerts.
 - Configure a sender that can reach arbitrary users for password reset and email verification: verify a domain in Resend, or create a free Brevo account and verify a single sender address, then set the env vars above and redeploy. The Resend key currently held is restricted/send-only and has no verified domain.
-- Set `CRON_SECRET` in Vercel production so the daily cleanup route accepts only Vercel's cron request.
+- `CRON_SECRET` is set in Vercel production; rotate it if it leaks, then redeploy.
