@@ -44,16 +44,15 @@ export default function TermsPage() {
       <h2>Your content</h2>
       <p>
         The blocks, notes, and logs you enter are yours. You grant us only the
-        permission needed to store and display them to you and to people you
-        invite into your workspaces. We do not sell your data.
+        permission needed to store and display them to you. We do not sell your
+        data.
       </p>
 
       <h2>Acceptable use</h2>
       <ul>
-        <li>Do not attempt to access other accounts, workspaces, or data you were not invited to.</li>
+        <li>Do not attempt to access other accounts, workspaces, or data.</li>
         <li>Do not probe, overload, scrape, or disrupt the service or its infrastructure.</li>
         <li>Do not upload unlawful content or use session notes to harass anyone.</li>
-        <li>If workspace invites are enabled, invite codes are for the people you intend to train with. Do not publish them publicly.</li>
       </ul>
       <p>
         We may suspend or remove accounts that break these rules or put other

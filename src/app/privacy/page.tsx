@@ -20,7 +20,7 @@ export default function PrivacyPage() {
       <ul>
         <li><strong>Account details</strong> — your name, email address, and a password hash (bcrypt; we never store your password).</li>
         <li><strong>Email verification and reset tokens</strong> — random single-use tokens stored only as SHA-256 hashes with an expiry timestamp; deleted when used or expired.</li>
-        <li><strong>Training data</strong> — workspaces, blocks, prescriptions, sessions, set logs, notes, and invite codes you create.</li>
+        <li><strong>Training data</strong> — blocks, prescriptions, sessions, set logs, and notes you create.</li>
         <li><strong>Session cookie</strong> — one essential <code>mitora_session</code> cookie that keeps you signed in for 30 days.</li>
         <li><strong>Server logs</strong> — standard request logs kept by our hosting provider for security and debugging.</li>
       </ul>
@@ -34,8 +34,7 @@ export default function PrivacyPage() {
       <h2>Why we store it</h2>
       <p>
         Account details authenticate you. Training data exists to show your
-        ledger, compute progression, and share blocks with coaches or athletes
-        you invite. That is the whole purpose.
+        ledger and compute progression. That is the whole purpose.
       </p>
 
       <h2>Where it lives</h2>
@@ -50,12 +49,11 @@ export default function PrivacyPage() {
 
       <h2>Who can see it</h2>
       <p>
-        You can see your own workspaces. If workspace invites are enabled,
-        people you invite with an invite code can see the roster, assignments,
-        and adherence stats inside that workspace. Anyone with your account
-        password can sign in, so use a unique one. Do not put sensitive health
-        information in session notes that you would not want a training partner
-        to read.
+        You can see your own training data. Workspaces and plans are private to
+        your account and are not shared with other users. Anyone with your
+        account password can sign in, so use a unique one. Do not put sensitive
+        health information in session notes that you would not want exposed if
+        your account were accessed.
       </p>
 
       <h2>How to delete it</h2>

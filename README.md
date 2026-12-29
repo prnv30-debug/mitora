@@ -3,8 +3,8 @@
 A full-stack training log built log-first. Sign in, start a workout, pick any
 exercise from the full library and log sets — no plan required. Progress tracks
 every exercise you log with e1RM trends and weekly hard-set volume. Structured
-blocks remain optional: athletes can run written mesocycles with weekly RIR
-targets and deterministic progression, and coaches can build and assign them.
+blocks remain optional: run written mesocycles yourself with weekly RIR
+targets and deterministic progression.
 
 **Live:** https://mitora-weld.vercel.app
 
@@ -20,16 +20,15 @@ targets and deterministic progression, and coaches can build and assign them.
 
 ## Features
 
-- **Today** — one Start/Resume workout action, all-time and seven-day readouts, recent workouts, and an optional plan card when an active block is assigned
+- **Today** — one Start/Resume workout action, all-time and seven-day readouts, recent workouts, and an optional plan card when a block is active
 - **Workout (freeform)** — start a workout and pick from the full built-in exercise library with search and muscle filters; log sets with previous-session defaults, auto-extending rows, rest timer, PR toast, optional note, finish or discard
 - **Workout (planned)** — live set logging (`/api/log-set`), previous-exposure column, rest timer, PR toast, undo set, session notes, finish with progression applied
 - **Repeat workout** — filed freeform or planned workouts offer a Repeat workout action that starts a new quick workout with the same exercises
 - **Progression engine** — +1 step when every set hits rep max at target RIR, hold reps/load otherwise, −5% after two consecutive misses; final week is a deload (display −5%, no load change)
-- **Plan (optional)** — block library with a workspace switcher for teams you join, block detail with weekly RIR curve, volume per muscle, builder, safe in-place editing for unused blocks, rename-only editing for blocks in use, duplicate block, assign to any workspace member (retires prior active assignment in that workspace)
+- **Plan (optional)** — personal block library, block detail with weekly RIR curve, volume per muscle, builder, safe in-place editing for unused blocks, rename-only editing for blocks in use, duplicate block, activate a block for yourself (retires the prior active block)
 - **Progress** — workout counts and tonnage, weekly hard-set volume per muscle, exercise picker with e1RM chart and best estimate for every logged exercise, tracked-exercise and workout history tables
-- **Coach** — workspace roster with adherence, workspace switcher, workspace creation, and (when workspace invites are enabled) invite code and join, plus an athlete detail view with current block progress, block assignment controls (retires the prior active block), assignment history and workspace-scoped recent sessions (no notes or set logs)
 - **Landing** — dark performance-console story page with sample ledger, protocol rules, receipts, and sample table
-- **Auth** — register atomically creates an isolated personal workspace with zero plans, sessions or sample history; accounts can log a freeform workout immediately and build/assign plans later; passwords require 10+ characters and reject common choices; login/logout is rate limited per IP, account and pair; signed-in password changes work without an email provider and sign out other sessions; optional email verification (24-hour single-use link) and password reset (30-minute single-use link, invalidates all sessions) activate when an email provider is configured; optional TOTP two-factor authentication (authenticator QR/manual key, 10-minute setup, 6-digit login challenge with replay protection, 8 hashed single-use recovery codes) works without any external service
+- **Auth** — register atomically creates an isolated personal workspace with zero plans, sessions or sample history; accounts can log a freeform workout immediately and build and activate plans later; passwords require 10+ characters and reject common choices; login/logout is rate limited per IP, account and pair; signed-in password changes work without an email provider and sign out other sessions; optional email verification (24-hour single-use link) and password reset (30-minute single-use link, invalidates all sessions) activate when an email provider is configured; optional TOTP two-factor authentication (authenticator QR/manual key, 10-minute setup, 6-digit login challenge with replay protection, 8 hashed single-use recovery codes) works without any external service
 - **Settings** — profile summary with email verification status and resend, signed-in password change (requires current password, rate limited, rotates this session and revokes other sessions and outstanding auth links), TOTP two-factor setup/disable, active-session list with friendly browser/OS labels and individual, current, or all-other sign-out, CSV export of every logged set (`/api/export`), self-serve account deletion confirmed by email and current password (removes owned workspaces and all user data)
 - **Error monitoring (optional)** — when `SENTRY_DSN` is set, Next request errors, React error boundaries, and browser window errors/unhandled rejections are sent to Sentry with emails, credentials, secret-like values, and query data redacted and field lengths capped; without a DSN all hooks are no-ops
 - **Legal** — privacy policy and terms of use, linked from landing, auth, and footers
@@ -48,14 +47,6 @@ npm run dev          # http://localhost:3000
 The schema is also applied on server boot via `src/instrumentation.ts`
 (`ensureSchema`), and built-in exercises are seeded lazily. Expired auth rows
 are deleted on boot, on login, and daily by the cleanup job described below.
-
-### Workspace invites (off by default)
-
-Joining a workspace with an invite code is disabled by default. The Coach page
-hides invite codes and the join form, and the server rejects join requests.
-Personal workspaces, workspace creation, and coach assignment still work. To
-enable invites, set the server-only variable `WORKSPACE_INVITES_ENABLED=1` locally
-or in Vercel, then restart or redeploy. No database change is needed.
 
 ### Email delivery (optional)
 
@@ -107,7 +98,7 @@ The app does not upload source maps or session replays.
 | `npm run build` / `npm start` | Production build / serve |
 | `npm run lint` | ESLint |
 | `npm test` | Progression, TOTP, device-session, and monitoring unit tests (`node --test`, 23 tests) |
-| `npm run test:security` | Security E2E against a local server (220 checks with invites off, 221 with invites on; destructive, localhost only) |
+| `npm run test:security` | Security E2E against a local server (208 checks; destructive, localhost only) |
 | `npm run test:csp` | 54-check header/CSP/nonce plus headless Chrome hydration and console check |
 | `npm run test:email` | 49-check email auth E2E on an isolated local server with a mocked Resend API (requires `npm run build`; local DB only) |
 | `npm run db:migrate` | Apply `db/schema.sql` |
@@ -130,8 +121,8 @@ vercel deploy --prod
 `next.config.ts` traces `db/schema.sql` into the server bundles so runtime
 schema checks work in serverless functions, and sets security headers
 (nosniff, frame deny, referrer policy, permissions policy, HSTS).
-`/api/health` reports database connectivity. `/api/export` returns the signed-in
-athlete's sets as CSV. Expired auth sessions are pruned on boot and on login.
+`/api/health` reports database connectivity. `/api/export` returns your logged
+sets as CSV. Expired auth sessions are pruned on boot and on login.
 
 ### Scheduled auth cleanup
 
@@ -196,16 +187,16 @@ monitors production health and security headers.
 
 Security reports: see [SECURITY.md](SECURITY.md) or the WhatsApp link in the app footer.
 
-- **Access control** — every workspace, block, assignment, session, set and export query is scoped to the signed-in user's membership or athlete id; personal workspaces stay primary in navigation; role checks require `coach` for building/assigning blocks and hide emails/invite codes from athletes
+- **Access control** — every workspace, block, plan activation, session, set and export query is scoped to the signed-in user's own workspace or athlete id; plans are private to the account; block building, editing and activation require ownership of the workspace
 - **Sessions & passwords** — bcrypt cost 12, dummy-hash comparison for unknown emails (no timing enumeration), session rotation on login and signed-in password change (current password verified, hash updated by a guarded transaction, all other sessions and auth tokens revoked), password policy rejects common passwords, repeated characters, simple sequences, and passwords matching the account name or email, random session cookies stored only as SHA-256 hashes (legacy sessions upgrade in place), httpOnly/Secure/SameSite=Lax cookie, expired-session cleanup, sanitized user-agent (capped 512 chars, never rendered raw) and throttled last-seen timestamps for the Settings device list; session revocation is scoped to the signed-in user
 - **Two-factor authentication (TOTP)** — optional per-account TOTP (RFC 6238 SHA-1, 6 digits, 30-second period, ±1-step window with last-used-step replay guard); setup requires the current password, expires in 10 minutes, renders a server-generated QR/manual key, and returns 8 SHA-256-hashed single-use recovery codes once; password login creates a short-lived hash-only challenge (`mitora_2fa`) and never a full session until a TOTP or recovery code succeeds; five failed attempts lock a challenge, challenges expire after 10 minutes, and disable requires the current password plus an authenticator or recovery code and clears recovery codes and outstanding challenges; password resets keep 2FA enabled and clear pending setup/challenges
-- **Rate limiting** — atomic Postgres upsert (`rate_limits`, hashed keys) on register, login (IP + account + pair), password-reset requests (IP + email), reset/verification consumption and resends, signed-in password changes, 2FA setup/enable/disable and verification (IP + account), invite joins (when enabled), block building, block editing/renaming, assignment, set logging, export, account deletion, and enabled client-error reports (20 per 10 minutes per IP); per-instance memory fallback if the DB is unreachable
+- **Rate limiting** — atomic Postgres upsert (`rate_limits`, hashed keys) on register, login (IP + account + pair), password-reset requests (IP + email), reset/verification consumption and resends, signed-in password changes, 2FA setup/enable/disable and verification (IP + account), block building, block editing/renaming, plan activation, set logging, export, account deletion, and enabled client-error reports (20 per 10 minutes per IP); per-instance memory fallback if the DB is unreachable
 - **Error monitoring** — optional server-only `SENTRY_DSN`; server reports contain sanitized error/route metadata, and browser reports are accepted only same-origin as JSON up to 8 KiB with schema/sanitization checks; request headers, cookies, user/workspace identifiers, IPs, and query strings are excluded, while emails, credentials, secret-like values, and query values are redacted and field lengths capped; Sentry delivery times out after 2.5 seconds and never surfaces to users; browser reporting dedupes for 10 seconds and caps concurrent requests at 4
 - **Email auth** — optional Resend/Brevo delivery; 256-bit reset/verification tokens stored only as SHA-256 hashes, single-use and expiring (30 min / 24 h); reset links require POST confirmation, invalidate every session, and mark email ownership verified; reset requests return a generic response; verification resends are rate limited; templates HTML-escape user names
 - **Headers & CSP** — nonce-based `script-src 'strict-dynamic'` CSP generated per request in `src/proxy.ts`; HSTS, frame denial, nosniff, COOP/CORP, referrer and permissions policies in `next.config.ts`
 - **API hardening** — `/api/log-set` checks Origin/`Sec-Fetch-Site` and JSON content type, verifies session ownership, accepts exactly one of `prescriptionId` (planned session, capped to prescribed sets) or `sessionExerciseId` (freeform session, exercise must belong to the session), and rejects edits to finished sessions; export neutralises CSV formula injection and supports freeform rows
 - **Supply chain** — Dependabot for npm and GitHub Actions, pinned Action SHAs with repository-enforced SHA pinning, read-only CI token, `npm audit --omit=dev` in CI (`0 vulnerabilities`), secret scanning + push protection, private vulnerability reporting, and a protected `main` branch
-- **Regression tests** — `scripts/security-e2e.mjs` (220 checks with workspace invites off, 221 with invites on, for log-first onboarding/account isolation, freeform picker/logging/finish/discard, repeat workouts, per-assignment progression, concurrent session starts, analytics and export, optional plan builder/assignment/duplication/editing/rename locking, workspace switching, coach athlete detail and assignment controls, signed-in password change policy/session rotation/token revocation, active-session labels/IDOR/revoke/bulk sign-out, TOTP setup/expiry/enable/replay/recovery-code/exhaustion/disable flows, hashed session tokens, auth, IDOR/roles, rate limits, API origin/content/body checks, client-error endpoint origin/content-type/size/validation checks, export safety, account deletion), `scripts/email-e2e.mjs` (49 checks for reset/verification tokens, single-use/expiry, delivery, escaping, resend/session revocation and signed-in password change), `scripts/csp-check.mjs` (54 header/nonce checks plus hydration/console checks across the auth pages in headless Chrome), and unit tests for progression, TOTP, device labels, and monitoring redaction/delivery (23) all run in CI
+- **Regression tests** — `scripts/security-e2e.mjs` (208 checks for log-first onboarding/account isolation, freeform picker/logging/finish/discard, repeat workouts, per-plan progression, concurrent session starts, analytics and export, optional plan builder/activation/duplication/editing/rename locking, cross-user plan isolation, signed-in password change policy/session rotation/token revocation, active-session labels/IDOR/revoke/bulk sign-out, TOTP setup/expiry/enable/replay/recovery-code/exhaustion/disable flows, hashed session tokens, auth, IDOR, rate limits, API origin/content/body checks, client-error endpoint origin/content-type/size/validation checks, export safety, account deletion), `scripts/email-e2e.mjs` (49 checks for reset/verification tokens, single-use/expiry, delivery, escaping, resend/session revocation and signed-in password change), `scripts/csp-check.mjs` (54 header/nonce checks plus hydration/console checks across the auth pages in headless Chrome), and unit tests for progression, TOTP, device labels, and monitoring redaction/delivery (23) all run in CI
 
 Operational notes: secrets stay in Vercel env vars (`.env*` is gitignored); rotate `DATABASE_URL` or email provider keys if they ever leak. See [RUNBOOK.md](RUNBOOK.md) for deploy, rollback, backup/restore, credential rotation and incident procedures. Neon Free includes automatic 6-hour instant restore (longer windows are paid); manual `pg_dump` backups and restore drills are documented in the runbook. Password reset and email verification activate once email delivery is configured; optional TOTP two-factor authentication is fully self-contained, and optional error monitoring activates once `SENTRY_DSN` is configured.
 
@@ -218,10 +209,10 @@ Operational notes: secrets stay in Vercel env vars (`.env*` is gitignored); rota
 - `RUNBOOK.md` — deploy/rollback, backup/restore, secrets rotation, incident checklist
 - `src/lib/db.ts` — pool, query helpers, transactions, `ensureSchema`
 - `src/lib/engine/` — pure progression engine and tests
-- `src/lib/{auth,actions,queries,seed,program,format,rate-limit,contact,site,email,email-auth,totp,device,monitoring,client-monitoring,features}.ts` — data, server actions, helpers (including TOTP/recovery codes, device labels, and redacted error monitoring)
+- `src/lib/{auth,actions,queries,seed,program,format,rate-limit,contact,site,email,email-auth,totp,device,monitoring,client-monitoring}.ts` — data, server actions, helpers (including TOTP/recovery codes, device labels, and redacted error monitoring)
 - `src/proxy.ts` — per-request CSP nonce
 - `src/instrumentation.ts`, `src/instrumentation-client.ts` — schema initialization, server request error capture, and browser global error listeners
 - `src/app/workout/[sessionId]/` — planned logger plus freeform exercise picker, dynamic set logger, discard flow, rest timer and PR toast
 - `src/app/` — pages (including forgot/reset password, verify email, and `/login/2fa` + `/settings/2fa`), error boundaries, legal pages, OG/robots/sitemap, and route handlers (`api/{log-set,health,export,client-errors}`)
 - `src/app/globals.css` — design system (app, landing `.lp-*`, legal)
-- `src/components/` — shell, legal layout, workspace switcher
+- `src/components/` — shell, legal layout
