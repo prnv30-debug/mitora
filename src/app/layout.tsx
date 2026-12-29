@@ -3,6 +3,7 @@ import { connection } from "next/server";
 import { Barlow_Condensed, Archivo, JetBrains_Mono } from "next/font/google";
 import { SITE_URL } from "@/lib/site";
 import { SpeedInsights } from "@vercel/speed-insights/next";
+import { PwaRegister } from "@/components/pwa-register";
 import "./globals.css";
 
 const display = Barlow_Condensed({
@@ -32,6 +33,19 @@ export const metadata: Metadata = {
   },
   description,
   applicationName: "Mitora",
+  appleWebApp: {
+    capable: true,
+    title: "Mitora",
+    statusBarStyle: "black-translucent",
+  },
+  formatDetection: { telephone: false },
+  icons: {
+    icon: [
+      { url: "/icons/icon-192.png", sizes: "192x192", type: "image/png" },
+      { url: "/icons/icon-512.png", sizes: "512x512", type: "image/png" },
+    ],
+    apple: [{ url: "/icons/apple-touch-icon.png", sizes: "180x180", type: "image/png" }],
+  },
   keywords: [
     "training log",
     "workout tracker",
@@ -64,8 +78,11 @@ export const metadata: Metadata = {
 
 export const viewport: Viewport = {
   themeColor: "#0b0c0a",
+  colorScheme: "dark",
   width: "device-width",
   initialScale: 1,
+  viewportFit: "cover",
+  interactiveWidget: "resizes-content",
 };
 
 export default async function RootLayout({ children }: Readonly<{ children: React.ReactNode }>) {
@@ -78,6 +95,7 @@ export default async function RootLayout({ children }: Readonly<{ children: Reac
       <body>
         <a className="skip" href="#main">Skip to content</a>
         {children}
+        <PwaRegister />
         <SpeedInsights />
       </body>
     </html>

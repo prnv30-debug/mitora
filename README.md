@@ -8,6 +8,8 @@ targets and deterministic progression.
 
 **Live:** https://mitora-weld.vercel.app
 
+**Mobile:** installable PWA plus a Capacitor native shell for Google Play and the App Store. Native apps load the live production site, so web updates ship without a store release. See [STORE.md](STORE.md) for store setup and submission steps.
+
 ## Stack
 
 - Next.js 16 (App Router, server actions, Turbopack) + React 19 + TypeScript
@@ -16,6 +18,8 @@ targets and deterministic progression.
 - Zod validation on server actions and the set-log API; Postgres-backed rate limits
 - Optional Sentry-compatible error monitoring via server-only `SENTRY_DSN`, with redacted, bounded reports and same-origin client error ingestion
 - Nonce-based Content Security Policy (`src/proxy.ts`) and strict security headers
+- Installable PWA: web app manifest, icons, offline fallback, install prompt in Settings, and a service worker that never caches private pages or API data
+- Capacitor 9 native shell (`mobile/`) for Android (AAB) and iOS (IPA), loading the live production URL with native splash, status bar, back handling, Android signing config, and iOS privacy manifest
 - Hand-written CSS design system (no UI framework); fonts Archivo / Barlow Condensed / JetBrains Mono
 
 ## Features
@@ -29,9 +33,10 @@ targets and deterministic progression.
 - **Progress** — workout counts and tonnage, weekly hard-set volume per muscle, exercise picker with e1RM chart and best estimate for every logged exercise, tracked-exercise and workout history tables
 - **Landing** — dark performance-console story page with sample ledger, protocol rules, receipts, and sample table
 - **Auth** — register atomically creates an isolated personal workspace with zero plans, sessions or sample history; accounts can log a freeform workout immediately and build and activate plans later; passwords require 10+ characters and reject common choices; login/logout is rate limited per IP, account and pair; signed-in password changes work without an email provider and sign out other sessions; optional email verification (24-hour single-use link) and password reset (30-minute single-use link, invalidates all sessions) activate when an email provider is configured; optional TOTP two-factor authentication (authenticator QR/manual key, 10-minute setup, 6-digit login challenge with replay protection, 8 hashed single-use recovery codes) works without any external service
-- **Settings** — profile summary with email verification status and resend, signed-in password change (requires current password, rate limited, rotates this session and revokes other sessions and outstanding auth links), TOTP two-factor setup/disable, active-session list with friendly browser/OS labels and individual, current, or all-other sign-out, CSV export of every logged set (`/api/export`), self-serve account deletion confirmed by email and current password (removes owned workspaces and all user data)
+- **Settings** — profile summary with email verification status and resend, signed-in password change (requires current password, rate limited, rotates this session and revokes other sessions and outstanding auth links), TOTP two-factor setup/disable, active-session list with friendly browser/OS labels and individual, current, or all-other sign-out, Install app section with platform-specific instructions, CSV export of every logged set (`/api/export`), self-serve account deletion confirmed by email and current password (removes owned workspaces and all user data)
+- **Installable app & stores** — `/manifest.webmanifest`, 192/512/maskable/Apple icons, standalone mode with safe-area support, offline screen (`/offline`), network-only pages so updates go live immediately, public account-deletion page (`/account-deletion`), store icons/feature graphic in `store/assets/`, and Capacitor Android/iOS projects in `mobile/`
 - **Error monitoring (optional)** — when `SENTRY_DSN` is set, Next request errors, React error boundaries, and browser window errors/unhandled rejections are sent to Sentry with emails, credentials, secret-like values, and query data redacted and field lengths capped; without a DSN all hooks are no-ops
-- **Legal** — privacy policy and terms of use, linked from landing, auth, and footers
+- **Legal** — privacy policy, terms of use, and public account-deletion instructions, linked from landing, auth, and footers
 
 ## Local development
 
@@ -99,8 +104,9 @@ The app does not upload source maps or session replays.
 | `npm run lint` | ESLint |
 | `npm test` | Progression, TOTP, device-session, and monitoring unit tests (`node --test`, 23 tests) |
 | `npm run test:security` | Security E2E against a local server (208 checks; destructive, localhost only) |
-| `npm run test:csp` | 54-check header/CSP/nonce plus headless Chrome hydration and console check |
+| `npm run test:csp` | 74-check header/CSP/nonce, PWA manifest/service-worker/icon, plus headless Chrome hydration and console check |
 | `npm run test:email` | 49-check email auth E2E on an isolated local server with a mocked Resend API (requires `npm run build`; local DB only) |
+| `npm run store:assets` | Regenerate PWA icons, store graphics, and Android/iOS native icons and splash images |
 | `npm run db:migrate` | Apply `db/schema.sql` |
 | `npm run db:cleanup` | Delete expired sessions, auth tokens, 2FA challenges, and old rate-limit rows |
 
@@ -193,10 +199,10 @@ Security reports: see [SECURITY.md](SECURITY.md) or the WhatsApp link in the app
 - **Rate limiting** — atomic Postgres upsert (`rate_limits`, hashed keys) on register, login (IP + account + pair), password-reset requests (IP + email), reset/verification consumption and resends, signed-in password changes, 2FA setup/enable/disable and verification (IP + account), block building, block editing/renaming, plan activation, set logging, export, account deletion, and enabled client-error reports (20 per 10 minutes per IP); per-instance memory fallback if the DB is unreachable
 - **Error monitoring** — optional server-only `SENTRY_DSN`; server reports contain sanitized error/route metadata, and browser reports are accepted only same-origin as JSON up to 8 KiB with schema/sanitization checks; request headers, cookies, user/workspace identifiers, IPs, and query strings are excluded, while emails, credentials, secret-like values, and query values are redacted and field lengths capped; Sentry delivery times out after 2.5 seconds and never surfaces to users; browser reporting dedupes for 10 seconds and caps concurrent requests at 4
 - **Email auth** — optional Resend/Brevo delivery; 256-bit reset/verification tokens stored only as SHA-256 hashes, single-use and expiring (30 min / 24 h); reset links require POST confirmation, invalidate every session, and mark email ownership verified; reset requests return a generic response; verification resends are rate limited; templates HTML-escape user names
-- **Headers & CSP** — nonce-based `script-src 'strict-dynamic'` CSP generated per request in `src/proxy.ts`; HSTS, frame denial, nosniff, COOP/CORP, referrer and permissions policies in `next.config.ts`
+- **Headers & CSP** — nonce-based `script-src 'strict-dynamic'` CSP generated per request in `src/proxy.ts`; HSTS, frame denial, nosniff, COOP/CORP, referrer and permissions policies in `next.config.ts`; `/sw.js` is served no-cache at root scope, and the service worker keeps pages and API calls network-only (it caches only the offline page, icons, and immutable static assets)
 - **API hardening** — `/api/log-set` checks Origin/`Sec-Fetch-Site` and JSON content type, verifies session ownership, accepts exactly one of `prescriptionId` (planned session, capped to prescribed sets) or `sessionExerciseId` (freeform session, exercise must belong to the session), and rejects edits to finished sessions; export neutralises CSV formula injection and supports freeform rows
 - **Supply chain** — Dependabot for npm and GitHub Actions, pinned Action SHAs with repository-enforced SHA pinning, read-only CI token, `npm audit --omit=dev` in CI (`0 vulnerabilities`), secret scanning + push protection, private vulnerability reporting, and a protected `main` branch
-- **Regression tests** — `scripts/security-e2e.mjs` (208 checks for log-first onboarding/account isolation, freeform picker/logging/finish/discard, repeat workouts, per-plan progression, concurrent session starts, analytics and export, optional plan builder/activation/duplication/editing/rename locking, cross-user plan isolation, signed-in password change policy/session rotation/token revocation, active-session labels/IDOR/revoke/bulk sign-out, TOTP setup/expiry/enable/replay/recovery-code/exhaustion/disable flows, hashed session tokens, auth, IDOR, rate limits, API origin/content/body checks, client-error endpoint origin/content-type/size/validation checks, export safety, account deletion), `scripts/email-e2e.mjs` (49 checks for reset/verification tokens, single-use/expiry, delivery, escaping, resend/session revocation and signed-in password change), `scripts/csp-check.mjs` (54 header/nonce checks plus hydration/console checks across the auth pages in headless Chrome), and unit tests for progression, TOTP, device labels, and monitoring redaction/delivery (23) all run in CI
+- **Regression tests** — `scripts/security-e2e.mjs` (208 checks for log-first onboarding/account isolation, freeform picker/logging/finish/discard, repeat workouts, per-plan progression, concurrent session starts, analytics and export, optional plan builder/activation/duplication/editing/rename locking, cross-user plan isolation, signed-in password change policy/session rotation/token revocation, active-session labels/IDOR/revoke/bulk sign-out, TOTP setup/expiry/enable/replay/recovery-code/exhaustion/disable flows, hashed session tokens, auth, IDOR, rate limits, API origin/content/body checks, client-error endpoint origin/content-type/size/validation checks, export safety, account deletion), `scripts/email-e2e.mjs` (49 checks for reset/verification tokens, single-use/expiry, delivery, escaping, resend/session revocation and signed-in password change), `scripts/csp-check.mjs` (74 checks: header/nonce checks across public/auth/legal/offline pages, manifest/service-worker/icon checks, plus hydration/console checks in headless Chrome), and unit tests for progression, TOTP, device labels, and monitoring redaction/delivery (23) all run in CI
 
 Operational notes: secrets stay in Vercel env vars (`.env*` is gitignored); rotate `DATABASE_URL` or email provider keys if they ever leak. See [RUNBOOK.md](RUNBOOK.md) for deploy, rollback, backup/restore, credential rotation and incident procedures. Neon Free includes automatic 6-hour instant restore (longer windows are paid); manual `pg_dump` backups and restore drills are documented in the runbook. Password reset and email verification activate once email delivery is configured; optional TOTP two-factor authentication is fully self-contained, and optional error monitoring activates once `SENTRY_DSN` is configured.
 
@@ -205,7 +211,11 @@ Operational notes: secrets stay in Vercel env vars (`.env*` is gitignored); rota
 - `db/schema.sql` — canonical schema
 - `scripts/migrate.mjs`, `scripts/cleanup.mjs` — migration runner and expired-auth cleanup
 - `src/lib/cleanup.ts`, `src/app/api/cron/cleanup/route.ts` — scheduled cleanup logic and protected cron route (set `CRON_SECRET`)
-- `scripts/security-e2e.mjs`, `scripts/email-e2e.mjs`, `scripts/csp-check.mjs` — security, email auth, and CSP regression suites
+- `scripts/security-e2e.mjs`, `scripts/email-e2e.mjs`, `scripts/csp-check.mjs` — security, email auth, and CSP/PWA regression suites
+- `scripts/generate-store-assets.mjs` — generates PWA, Play Store, App Store, Android, and iOS icons and splash images (`npm run store:assets`)
+- `mobile/` — Capacitor native shell (Android Gradle project, iOS Xcode/SPM project, live production URL, signing template, privacy manifest)
+- `store/assets/` — store icon, feature graphic, and splash artwork
+- `STORE.md` — Play Store and App Store listing copy, privacy/data-safety answers, build and submission checklist
 - `RUNBOOK.md` — deploy/rollback, backup/restore, secrets rotation, incident checklist
 - `src/lib/db.ts` — pool, query helpers, transactions, `ensureSchema`
 - `src/lib/engine/` — pure progression engine and tests
@@ -213,6 +223,7 @@ Operational notes: secrets stay in Vercel env vars (`.env*` is gitignored); rota
 - `src/proxy.ts` — per-request CSP nonce
 - `src/instrumentation.ts`, `src/instrumentation-client.ts` — schema initialization, server request error capture, and browser global error listeners
 - `src/app/workout/[sessionId]/` — planned logger plus freeform exercise picker, dynamic set logger, discard flow, rest timer and PR toast
-- `src/app/` — pages (including forgot/reset password, verify email, and `/login/2fa` + `/settings/2fa`), error boundaries, legal pages, OG/robots/sitemap, and route handlers (`api/{log-set,health,export,client-errors}`)
+- `src/app/` — pages (including forgot/reset password, verify email, `/login/2fa`, `/settings/2fa`, `/offline`, `/account-deletion`), error boundaries, legal pages, PWA manifest, OG/robots/sitemap, and route handlers (`api/{log-set,health,export,client-errors}`)
+- `public/sw.js`, `public/icons/` — service worker and PWA icons
 - `src/app/globals.css` — design system (app, landing `.lp-*`, legal)
-- `src/components/` — shell, legal layout
+- `src/components/` — shell, legal layout, PWA registration, install prompt

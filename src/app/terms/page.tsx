@@ -11,7 +11,7 @@ export const metadata: Metadata = {
 export default function TermsPage() {
   return (
     <LegalLayout
-      kicker="Legal · Last updated 18 December 2026"
+      kicker="Legal · Last updated 29 December 2026"
       title="Terms of"
       accent="use."
       lede="Short version: use Mitora honestly, train safely, and don't break it for other people. The longer version is below."
@@ -20,7 +20,8 @@ export default function TermsPage() {
       <p>
         Mitora is a training ledger that helps you write a mesocycle, log
         sessions, and follow a double-progression protocol. It is provided free
-        of charge as-is, and features may change or be removed.
+        of charge as-is, and features may change or be removed. These terms
+        apply whether you use Mitora in a web browser or in an installed app.
       </p>
 
       <h2>Your account</h2>
@@ -80,9 +81,10 @@ export default function TermsPage() {
       <h2>Ending use</h2>
       <p>
         You can stop using Mitora at any time and delete your account from{' '}
-        <strong>Settings</strong>. Deleting your account removes your workspaces
-        and logs as described in the{' '}
-        <a href="/privacy">Privacy Policy</a>.
+        <strong>Settings</strong>. Deleting your account removes your personal
+        workspace, blocks, and logs as described in the
+        <a href="/privacy">Privacy Policy</a> and on the{' '}
+        <a href="/account-deletion">account deletion page</a>.
       </p>
 
       <h2>Changes and governing law</h2>

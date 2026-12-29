@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import Link from "next/link";
 import { LegalLayout } from "@/components/legal-layout";
 import { WHATSAPP_URL } from "@/lib/contact";
 
@@ -11,7 +12,7 @@ export const metadata: Metadata = {
 export default function PrivacyPage() {
   return (
     <LegalLayout
-      kicker="Legal · Last updated 20 December 2026"
+      kicker="Legal · Last updated 29 December 2026"
       title="Privacy"
       accent="policy."
       lede="Mitora is a training ledger, not an ad network. This page says plainly what we store, why we store it, and how to get rid of it."
@@ -59,10 +60,10 @@ export default function PrivacyPage() {
       <h2>How to delete it</h2>
       <p>
         Open <strong>Settings</strong> inside the app and use the delete-account
-        control. It removes your account, sessions, and any workspaces you own
-        (including their blocks and logs) immediately. If you are a member of
-        someone else&apos;s workspace, your membership and sessions are removed
-        too. If you cannot sign in, message us on{' '}
+        control. It removes your account, sessions, and personal workspace
+        (including its blocks and logs) immediately. The steps are also on the{' '}
+        <Link href="/account-deletion">account deletion page</Link>. If you
+        cannot sign in, message us on{' '}
         <a href={WHATSAPP_URL} target="_blank" rel="noopener noreferrer">WhatsApp</a>{' '}
         from the email address on the account and we will delete it.
       </p>

@@ -8,6 +8,7 @@
     "start": "next start",
     "lint": "eslint",
     "db:migrate": "node scripts/migrate.mjs",
+    "store:assets": "node scripts/generate-store-assets.mjs",
     "db:cleanup": "node scripts/cleanup.mjs",
     "test": "node --test src/lib/engine/progression.test.ts src/lib/totp.test.ts src/lib/device.test.ts src/lib/monitoring.test.ts",
     "test:security": "node scripts/security-e2e.mjs",
@@ -32,6 +33,7 @@
     "@types/react-dom": "^19",
     "eslint": "^10.17.0",
     "eslint-config-next": "16.5.2",
+    "sharp": "^0.35.6",
     "typescript": "^5"
   }
 }
