@@ -15,6 +15,8 @@ const PAGES = [
   ['/verify-email', 200],
   ['/privacy', 200],
   ['/terms', 200],
+  ['/account-deletion', 200],
+  ['/offline', 200],
   ['/does-not-exist', 404],
 ];
 
@@ -47,6 +49,64 @@ async function checkServer() {
     ok(`${page} all script tags nonced`, scriptTags.length > 0 && nonced === scriptTags.length, `${nonced}/${scriptTags.length}`);
     const headers = ['x-content-type-options', 'x-frame-options', 'referrer-policy', 'permissions-policy', 'strict-transport-security', 'cross-origin-opener-policy', 'cross-origin-resource-policy'];
     ok(`${page} security headers present`, headers.every((h) => res.headers.get(h)), headers.filter((h) => !res.headers.get(h)).join(','));
+  }
+}
+
+async function checkPwa() {
+  const manifestRes = await fetch(BASE + '/manifest.webmanifest', { signal: AbortSignal.timeout(20000) });
+  const manifest = await manifestRes.json().catch(() => ({}));
+  const icons = Array.isArray(manifest.icons) ? manifest.icons : [];
+  ok(
+    'manifest served with install metadata',
+    manifestRes.status === 200 &&
+      (manifestRes.headers.get('content-type') ?? '').includes('manifest+json') &&
+      manifest.name === 'Mitora — Training Ledger' &&
+      manifest.short_name === 'Mitora' &&
+      manifest.display === 'standalone' &&
+      manifest.start_url === '/today' &&
+      manifest.scope === '/' &&
+      icons.some((icon) => icon.sizes === '192x192' && icon.purpose === 'any') &&
+      icons.some((icon) => icon.sizes === '512x512' && icon.purpose === 'any') &&
+      icons.some((icon) => icon.sizes === '512x512' && icon.purpose === 'maskable'),
+    `${manifestRes.status} ${manifestRes.headers.get('content-type')} ${JSON.stringify(icons)}`,
+  );
+
+  const swRes = await fetch(BASE + '/sw.js', { signal: AbortSignal.timeout(20000) });
+  const swText = await swRes.text();
+  ok(
+    'service worker served fresh at root scope',
+    swRes.status === 200 &&
+      /javascript/.test(swRes.headers.get('content-type') ?? '') &&
+      /no-cache/.test(swRes.headers.get('cache-control') ?? '') &&
+      swRes.headers.get('service-worker-allowed') === '/',
+    `${swRes.status} ${swRes.headers.get('content-type')} ${swRes.headers.get('cache-control')} ${swRes.headers.get('service-worker-allowed')}`,
+  );
+  ok(
+    'service worker keeps pages and APIs network-only',
+    swText.includes("request.mode === 'navigate'") &&
+      swText.includes("url.pathname.startsWith('/api/')") &&
+      swText.includes("const OFFLINE_URL = '/offline'") &&
+      !swText.includes('cache.put(request, response.clone())'),
+  );
+
+  const iconChecks = [
+    ['/icons/icon-192.png', 192],
+    ['/icons/icon-512.png', 512],
+    ['/icons/maskable-192.png', 192],
+    ['/icons/maskable-512.png', 512],
+    ['/icons/apple-touch-icon.png', 180],
+  ];
+  for (const [path, size] of iconChecks) {
+    const res = await fetch(BASE + path, { signal: AbortSignal.timeout(20000) });
+    const bytes = Buffer.from(await res.arrayBuffer());
+    const isPng = bytes.length > 24 && bytes.toString('hex', 0, 8) === '89504e470d0a1a0a';
+    const width = isPng ? bytes.readUInt32BE(16) : 0;
+    const height = isPng ? bytes.readUInt32BE(20) : 0;
+    ok(
+      `${path} is a ${size}px PNG`,
+      res.status === 200 && (res.headers.get('content-type') ?? '').includes('image/png') && width === size && height === size,
+      `${res.status} ${width}x${height}`,
+    );
   }
 }
 
@@ -169,6 +229,7 @@ async function checkChrome() {
 try {
   console.log(`CSP/browser check against ${BASE}`);
   await checkServer();
+  await checkPwa();
   await checkChrome();
 } catch (err) {
   fail++;

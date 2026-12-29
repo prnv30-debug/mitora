@@ -1,0 +1,37 @@
+{
+  "appId": "app.mitora.training",
+  "appName": "Mitora",
+  "webDir": "www",
+  "server": {
+    "url": "https://mitora-weld.vercel.app",
+    "cleartext": false,
+    "androidScheme": "https",
+    "allowNavigation": ["mitora-weld.vercel.app"]
+  },
+  "android": {
+    "allowMixedContent": false,
+    "captureInput": true,
+    "webContentsDebuggingEnabled": false
+  },
+  "ios": {
+    "contentInset": "never",
+    "allowsLinkPreview": false,
+    "scrollEnabled": true
+  },
+  "plugins": {
+    "SplashScreen": {
+      "launchShowDuration": 700,
+      "launchAutoHide": true,
+      "backgroundColor": "#0b0c0a",
+      "showSpinner": false,
+      "androidScaleType": "CENTER_CROP",
+      "splashFullScreen": true,
+      "splashImmersive": true
+    },
+    "StatusBar": {
+      "style": "DARK",
+      "backgroundColor": "#0b0c0a",
+      "overlaysWebView": true
+    }
+  }
+}

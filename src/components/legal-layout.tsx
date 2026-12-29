@@ -45,6 +45,7 @@ export function LegalLayout({
           <Link href="/">Home</Link>
           <Link href="/privacy">Privacy</Link>
           <Link href="/terms">Terms</Link>
+          <Link href="/account-deletion">Delete account</Link>
           <a href={WHATSAPP_URL} target="_blank" rel="noopener noreferrer">Contact Pranav ↗</a>
         </nav>
         <span>Built for people who log their sets.</span>

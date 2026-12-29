@@ -9,6 +9,7 @@ import { isEmailConfigured } from '@/lib/email';
 import { fmtDate } from '@/lib/format';
 import { BeginTotpForm } from './begin-totp-form';
 import { ChangePasswordForm } from './change-password-form';
+import { InstallApp } from '@/components/install-app';
 import { DeleteAccountForm } from './delete-form';
 import { DisableTotpForm } from './disable-totp-form';
 import { ResendVerificationForm } from './resend-verification-form';
@@ -106,7 +107,7 @@ export default async function SettingsPage({
           <div className="readout-cell">
             <div className="readout-k">Name</div>
             <div className="readout-v" style={{ fontSize: 22 }}>{user.name}</div>
-            <div className="readout-sub">Displayed to workspace members</div>
+            <div className="readout-sub">Shown on your account</div>
           </div>
           <div className="readout-cell">
             <div className="readout-k">Email</div>
@@ -231,6 +232,18 @@ export default async function SettingsPage({
         )}
       </section>
 
+      <section className="sec" aria-labelledby="app-title">
+        <div className="sec-head">
+          <h2 id="app-title" className="sec-title">Install app</h2>
+          <span className="sec-meta">Home screen · Full screen</span>
+        </div>
+        <p className="page-sub" style={{ marginTop: 14 }}>
+          Install Mitora on this device for a full-screen app experience with
+          the same account and data. Updates go live automatically.
+        </p>
+        <InstallApp />
+      </section>
+
       <section className="sec" aria-labelledby="data-title">
         <div className="sec-head">
           <h2 id="data-title" className="sec-title">Your data</h2>
@@ -251,10 +264,9 @@ export default async function SettingsPage({
           <span className="sec-meta">Immediate · permanent</span>
         </div>
         <p className="page-sub" style={{ marginTop: 14 }}>
-          Deleting your account removes your sign-in, memberships, assignments,
-          sessions, and any workspace you own (with its blocks and team data).
-          Blocks you created in other people&apos;s workspaces stay with them.
-          Export first if you want a copy.
+          Deleting your account removes your sign-in, plan activations,
+          sessions, logs, and your personal workspace (with its blocks). This
+          cannot be undone. Export first if you want a copy.
         </p>
         <DeleteAccountForm email={user.email} />
       </section>
