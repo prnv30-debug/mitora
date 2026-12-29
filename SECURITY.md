@@ -37,7 +37,7 @@ as practical, and credit reporters who want it. There is no paid bounty.
 - HttpOnly, SameSite=Lax, Secure session cookies; bcrypt (cost 12) passwords
 - Database-backed rate limits on login, registration, password-reset
   requests/consumption, verification resends, signed-in password changes,
-  2FA setup/enable/disable and verification (IP + account), invite joins,
+  2FA setup/enable/disable and verification (IP + account), invite joins (when workspace invites are enabled),
   set logging, exports, account deletion, and enabled client-error reports
   (20 per 10 minutes per IP) (hashed keys)
 - Password-reset and email-verification links use random 256-bit tokens stored

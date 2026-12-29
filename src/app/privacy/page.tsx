@@ -50,11 +50,12 @@ export default function PrivacyPage() {
 
       <h2>Who can see it</h2>
       <p>
-        You can see your own workspaces. People you invite into a workspace
-        with its invite code can see the roster, assignments, and adherence
-        stats inside that workspace. Anyone with your account password can sign
-        in, so use a unique one. Do not put sensitive health information in
-        session notes that you would not want a training partner to read.
+        You can see your own workspaces. If workspace invites are enabled,
+        people you invite with an invite code can see the roster, assignments,
+        and adherence stats inside that workspace. Anyone with your account
+        password can sign in, so use a unique one. Do not put sensitive health
+        information in session notes that you would not want a training partner
+        to read.
       </p>
 
       <h2>How to delete it</h2>
