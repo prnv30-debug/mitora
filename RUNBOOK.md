@@ -78,10 +78,23 @@ npm run build                         # required before email E2E
 npm run test:email                    # 49 email-auth checks; starts its own server + mock Resend endpoint
 # with a local production server running on :3000:
 BASE=http://127.0.0.1:3000 npm run test:security   # 208 access-control/rate-limit/2FA/session/API/client-error checks
-BASE=http://127.0.0.1:3000 npm run test:csp        # 54 header/CSP/hydration checks (including auth pages)
+BASE=http://127.0.0.1:3000 npm run test:csp        # 74 header/CSP/PWA/hydration checks (including auth pages)
 ```
 
 CI runs all of the above on every push and PR. `test:csp` skips the browser half if Chrome/Chromium is unavailable, but still checks headers, CSP, and nonced scripts. `test:email` never calls a real email provider and refuses a non-local `DATABASE_URL`.
+
+## PWA, Play Store, and App Store
+
+The web app is an installable PWA. Users can install it from Chrome (Android/desktop) or Safari (iOS) using **Settings → Install app**. The service worker (`public/sw.js`) caches only the offline page, icons, and immutable static assets; all pages and `/api/*` requests stay network-only, so deploys go live on the next open. `/sw.js` must stay `no-cache` and at root scope (set in `next.config.ts`).
+
+The native shell is in `mobile/` (Capacitor 9) and loads `https://mitora-weld.vercel.app` directly. Production web deploys update both native apps immediately; store releases are only needed for native changes or version bumps. Full listing copy, signing steps, and store checklists are in [STORE.md](STORE.md).
+
+- Regenerate all icons, splash screens, and store graphics with `npm run store:assets`.
+- Android release builds need Android Studio/SDK 37 plus a JDK required by AGP 9.4.1. Put upload key details in `mobile/android/keystore.properties` (gitignored; template in `keystore.properties.example`) and run `cd mobile/android && ./gradlew bundleRelease`.
+- iOS builds need macOS with Xcode and the Apple Developer Program. Run `cd mobile && npx cap sync ios`, open `mobile/ios/App/App.xcodeproj`, set a signing team, archive, and upload to App Store Connect. `PrivacyInfo.xcprivacy` and `ITSAppUsesNonExemptEncryption=false` are already included.
+- Before submitting, create a dedicated review account in production and put its credentials only in the private review fields of Play Console/App Store Connect. Create store screenshots on real devices or simulators (required sizes are listed in STORE.md).
+- If the production domain changes, update `server.url` and `allowNavigation` in `mobile/capacitor.config.json`, run `cd mobile && npx cap sync`, and release a new shell.
+- The public account-deletion URL required by Play is `https://mitora-weld.vercel.app/account-deletion`.
 
 ## Email auth delivery and keys
 
