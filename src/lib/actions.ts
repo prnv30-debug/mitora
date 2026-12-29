@@ -4,7 +4,7 @@ import { redirect } from 'next/navigation';
 import { after } from 'next/server';
 import { revalidatePath } from 'next/cache';
 import { z } from 'zod';
-import { query, queryOne, queryRun, withTx, uid, todayDate, inviteCode } from './db';
+import { query, queryOne, queryRun, withTx, uid, todayDate } from './db';
 import {
   clearTwoFactorChallenge,
   createTwoFactorChallenge,
@@ -28,7 +28,6 @@ import { ensureBuiltinExercises, createPersonalWorkspace } from './seed';
 import { computeProgression, roundLoad } from './engine/progression';
 import { clientIp, rateLimitDb } from './rate-limit';
 import { isEmailConfigured } from './email';
-import { workspaceInvitesEnabled } from './features';
 import {
   hashAuthToken,
   issueAuthToken,
@@ -748,54 +747,6 @@ export async function revokeOtherSessionsAction(): Promise<void> {
   redirect('/settings?session=others');
 }
 
-export async function createWorkspaceAction(_prev: ActionState, formData: FormData): Promise<ActionState> {
-  const user = await getAuthUser();
-  if (!user) redirect('/login');
-  const rl = await rateLimitDb(`ws-create:${user.id}`, 10, 60 * 60);
-  if (!rl.ok) return { error: 'You are creating workspaces too quickly. Try again later.' };
-  const name = cleanName(formData.get('name'), 80);
-  if (name.length < 2) return { error: 'Workspace name is too short.' };
-  const wsId = uid('ws');
-  await withTx(async (client) => {
-    await client.query('INSERT INTO workspaces (id,name,owner_id,invite_code) VALUES ($1,$2,$3,$4)', [
-      wsId, name, user.id, inviteCode(),
-    ]);
-    await client.query('INSERT INTO memberships (id,workspace_id,user_id,role) VALUES ($1,$2,$3,$4)', [
-      uid('mem'), wsId, user.id, 'coach',
-    ]);
-  });
-  revalidatePath('/', 'layout');
-  redirect(`/coach?workspace=${encodeURIComponent(wsId)}`);
-}
-
-export async function joinWorkspaceAction(_prev: ActionState, formData: FormData): Promise<ActionState> {
-  const user = await getAuthUser();
-  if (!user) redirect('/login');
-  if (!workspaceInvitesEnabled()) {
-    return { error: 'Workspace invites are disabled right now.' };
-  }
-  const ip = await clientIp();
-  const byIp = await rateLimitDb(`join:${ip}`, 10, 10 * 60);
-  const byUser = await rateLimitDb(`join-user:${user.id}`, 20, 60 * 60);
-  if (!byIp.ok || !byUser.ok) {
-    const wait = Math.max(byIp.ok ? 0 : byIp.retryInSec, byUser.ok ? 0 : byUser.retryInSec);
-    return { error: `Too many invite attempts. Try again in ${Math.max(1, Math.ceil(wait / 60))} min.` };
-  }
-  const code = String(formData.get('inviteCode') ?? '').trim().toLowerCase();
-  if (!code) return { error: 'Invite code is required.' };
-  if (!/^[a-z0-9]{6,32}$/.test(code)) return { error: 'Invite code not found.' };
-  const ws = await queryOne<{ id: string }>('SELECT id FROM workspaces WHERE lower(invite_code) = $1', [code]);
-  if (!ws) return { error: 'Invite code not found.' };
-  await queryRun(
-    `INSERT INTO memberships (id,workspace_id,user_id,role)
-     VALUES ($1,$2,$3,'athlete')
-     ON CONFLICT (workspace_id, user_id) DO NOTHING`,
-    [uid('mem'), ws.id, user.id],
-  );
-  revalidatePath('/', 'layout');
-  redirect('/today');
-}
-
 const rxSchema = z.object({
   exerciseId: z.string().min(1).max(100),
   sets: z.coerce.number().int().min(1).max(10),
@@ -876,7 +827,7 @@ export async function createMesocycleAction(_prev: ActionState, formData: FormDa
     [workspaceId, user.id],
   );
   if (!membership) return { error: 'Workspace not found.' };
-  if (membership.role !== 'coach') return { error: 'Only workspace coaches can build blocks.' };
+  if (membership.role !== 'coach') return { error: 'You can only build blocks in your own workspace.' };
 
   await ensureBuiltinExercises();
   const validExercises = await query<{ id: string }>(
@@ -917,7 +868,6 @@ export async function createMesocycleAction(_prev: ActionState, formData: FormDa
   });
 
   revalidatePath('/plan');
-  revalidatePath('/coach');
   redirect(`/plan/${mesoId}`);
 }
 
@@ -997,7 +947,6 @@ export async function duplicateMesocycleAction(formData: FormData): Promise<void
 
   if (!newId) redirect('/plan');
   revalidatePath('/plan');
-  revalidatePath('/coach');
   redirect(`/plan/${newId}`);
 }
 
@@ -1023,7 +972,7 @@ export async function updateMesocycleAction(_prev: ActionState, formData: FormDa
       [mesocycleId, user.id],
     );
     const meso = mesoResult.rows[0];
-    if (!meso) return { error: 'Mesocycle not found or only workspace coaches can edit it.' };
+    if (!meso) return { error: 'Mesocycle not found or you cannot edit it.' };
 
     const usage = await client.query<{ used: boolean }>(
       `SELECT (
@@ -1081,8 +1030,6 @@ export async function updateMesocycleAction(_prev: ActionState, formData: FormDa
   revalidatePath('/plan/[id]', 'page');
   revalidatePath(`/plan/${mesocycleId}`);
   revalidatePath(`/plan/${mesocycleId}/edit`);
-  revalidatePath('/coach');
-  revalidatePath('/coach/[athleteId]', 'page');
   revalidatePath('/today');
   redirect(`/plan/${mesocycleId}`);
 }
@@ -1105,66 +1052,61 @@ export async function renameMesocycleAction(_prev: ActionState, formData: FormDa
      RETURNING m.id`,
     [blockId, user.id, name],
   );
-  if (!renamed) return { error: 'Mesocycle not found or only workspace coaches can rename it.' };
+  if (!renamed) return { error: 'Mesocycle not found or you cannot rename it.' };
 
   revalidatePath('/plan');
   revalidatePath('/plan/[id]', 'page');
   revalidatePath(`/plan/${blockId}`);
   revalidatePath(`/plan/${blockId}/edit`);
-  revalidatePath('/coach');
-  revalidatePath('/coach/[athleteId]', 'page');
   revalidatePath('/today');
   return { ok: true };
 }
 
-export async function assignMesocycleAction(_prev: ActionState, formData: FormData): Promise<ActionState> {
+export async function activatePlanAction(_prev: ActionState, formData: FormData): Promise<ActionState> {
   const user = await getAuthUser();
   if (!user) redirect('/login');
-  const rl = await rateLimitDb(`assign:${user.id}`, 120, 60 * 60);
-  if (!rl.ok) return { error: 'Too many assignments. Try again later.' };
+  const rl = await rateLimitDb(`plan-activate:${user.id}`, 120, 60 * 60);
+  if (!rl.ok) return { error: 'Too many plan changes. Try again later.' };
   const mesocycleId = String(formData.get('mesocycleId') ?? '');
-  const athleteId = String(formData.get('athleteId') ?? '');
   const startDate = String(formData.get('startDate') ?? todayDate());
-  if (!mesocycleId || !athleteId) return { error: 'Missing assignment fields.' };
+  if (!mesocycleId) return { error: 'Choose a block to activate.' };
   if (!isCalendarDate(startDate)) return { error: 'Start date is invalid.' };
 
-  const meso = await queryOne<{ id: string; workspace_id: string; role: string }>(
-    `SELECT m.id, m.workspace_id, mem.role FROM mesocycles m
+  const meso = await queryOne<{ id: string; workspace_id: string }>(
+    `SELECT m.id, m.workspace_id FROM mesocycles m
      JOIN memberships mem ON mem.workspace_id = m.workspace_id
-     WHERE m.id = $1 AND mem.user_id = $2`,
+     WHERE m.id = $1 AND mem.user_id = $2 AND mem.role = 'coach'`,
     [mesocycleId, user.id],
   );
   if (!meso) return { error: 'Mesocycle not found.' };
-  if (meso.role !== 'coach') return { error: 'Only workspace coaches can assign blocks.' };
 
-  const athleteOk = await queryOne<{ user_id: string }>(
-    'SELECT user_id FROM memberships WHERE workspace_id = $1 AND user_id = $2',
-    [meso.workspace_id, athleteId],
+  const dayCount = await queryOne<{ n: number }>(
+    'SELECT COUNT(*)::int AS n FROM days WHERE mesocycle_id = $1',
+    [meso.id],
   );
-  if (!athleteOk) return { error: 'That athlete is not in this workspace.' };
+  if (!dayCount || dayCount.n === 0) {
+    return { error: 'Add at least one training day before activating this block.' };
+  }
 
   await withTx(async (client) => {
     await client.query('SELECT pg_advisory_xact_lock(hashtextextended($1, 0))', [
-      `assign:${meso.workspace_id}:${athleteId}`,
+      `activate:${user.id}`,
     ]);
     await client.query(
       `UPDATE assignments SET active = false
        WHERE athlete_id = $1 AND active
          AND mesocycle_id IN (SELECT id FROM mesocycles WHERE workspace_id = $2)`,
-      [athleteId, meso.workspace_id],
+      [user.id, meso.workspace_id],
     );
     await client.query(
       'INSERT INTO assignments (id,mesocycle_id,athlete_id,start_date,active) VALUES ($1,$2,$3,$4,true)',
-      [uid('asgn'), mesocycleId, athleteId, startDate],
+      [uid('asgn'), meso.id, user.id, startDate],
     );
   });
   revalidatePath('/plan');
   revalidatePath('/plan/[id]', 'page');
   revalidatePath(`/plan/${mesocycleId}`);
   revalidatePath(`/plan/${mesocycleId}/edit`);
-  revalidatePath('/coach');
-  revalidatePath('/coach/[athleteId]', 'page');
-  revalidatePath(`/coach/${athleteId}`);
   revalidatePath('/today');
   return { ok: true };
 }
@@ -1647,7 +1589,6 @@ export async function finishSessionAction(formData: FormData): Promise<void> {
   if (outcome !== 'done') return;
   revalidatePath('/today');
   revalidatePath('/progress');
-  revalidatePath('/coach');
   redirect('/today?done=1');
 }
 
@@ -1663,7 +1604,6 @@ export async function skipSessionAction(formData: FormData): Promise<void> {
     [sessionId, user.id],
   );
   revalidatePath('/today');
-  revalidatePath('/coach');
 }
 
 export async function updateLoadAction(formData: FormData): Promise<void> {

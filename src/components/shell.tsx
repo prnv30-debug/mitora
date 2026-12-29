@@ -1,8 +1,6 @@
 import Link from 'next/link';
 import { redirect } from 'next/navigation';
 import { getAuthUser } from '@/lib/auth';
-import { getWorkspacesForUser } from '@/lib/queries';
-import { ensureBuiltinExercises } from '@/lib/seed';
 import { logoutAction } from '@/lib/actions';
 import { isEmailConfigured } from '@/lib/email';
 import { initials } from '@/lib/format';
@@ -12,7 +10,6 @@ const nav = [
   { href: '/today', label: 'Today' },
   { href: '/progress', label: 'Progress' },
   { href: '/plan', label: 'Plan' },
-  { href: '/coach', label: 'Coach' },
   { href: '/settings', label: 'Settings' },
 ] as const;
 
@@ -34,13 +31,6 @@ const icons: Record<string, React.ReactNode> = {
       <path d="M3 21h18" />
     </svg>
   ),
-  '/coach': (
-    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" aria-hidden="true">
-      <circle cx="9" cy="8" r="3.2" />
-      <path d="M3 20c0-3.3 2.7-6 6-6s6 2.7 6 6" />
-      <path d="M17 4.5a3 3 0 0 1 0 7M19 14.5c1.8 1 3 2.9 3 5.5" />
-    </svg>
-  ),
   '/settings': (
     <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" aria-hidden="true">
       <circle cx="12" cy="12" r="3" />
@@ -54,12 +44,10 @@ export async function AppShell({
   active,
 }: {
   children: React.ReactNode;
-  active: '/today' | '/plan' | '/progress' | '/coach' | '/settings';
+  active: '/today' | '/plan' | '/progress' | '/settings';
 }) {
   const user = await getAuthUser();
   if (!user) redirect('/login');
-  const [, workspaces] = await Promise.all([ensureBuiltinExercises(), getWorkspacesForUser(user.id)]);
-  const ws = workspaces[0] ?? null;
   const edition = new Date().toISOString().slice(0, 7).replace('-', '.');
   const needsVerification =
     user.emailVerificationRequired && !user.emailVerified && isEmailConfigured();
@@ -91,11 +79,6 @@ export async function AppShell({
         </nav>
 
         <div className="rail-foot">
-          {ws && (
-            <span className="rail-ws" title={ws.name}>
-              {ws.name}
-            </span>
-          )}
           <div className="rail-user">
             <span className="avatar" aria-hidden="true">{initials(user.name)}</span>
             <div className="rail-user-meta">

@@ -1,34 +1,26 @@
 import Link from 'next/link';
 import { AppShell } from '@/components/shell';
 import { requireUser } from '@/lib/auth';
-import { getWorkspacesForUser, getMesocycles, getAssignmentsForWorkspace } from '@/lib/queries';
+import { getWorkspacesForUser, getMesocycles, getAssignmentsForAthleteInWorkspace } from '@/lib/queries';
 import { getDaySlotsForMesocycles } from '@/lib/program';
 import { ensureBuiltinExercises } from '@/lib/seed';
 import { fmtDate } from '@/lib/format';
-import { WorkspaceSwitcher } from '@/components/workspace-switcher';
 
-export default async function PlanPage({
-  searchParams,
-}: {
-  searchParams: Promise<{ workspace?: string | string[] }>;
-}) {
+export default async function PlanPage() {
   const user = await requireUser();
   await ensureBuiltinExercises();
-  const { workspace: requestedWorkspace } = await searchParams;
-  const workspaceId = Array.isArray(requestedWorkspace) ? requestedWorkspace[0] : requestedWorkspace;
   const workspaces = await getWorkspacesForUser(user.id);
-  const ws = workspaces.find((w) => w.id === workspaceId) ?? workspaces[0];
+  const ws = workspaces.find((w) => w.role === 'coach');
   if (!ws) {
     return (
       <AppShell active="/plan">
-        <div className="topline"><span>Plan</span><span>No workspace</span></div>
+        <div className="topline"><span>Plan</span><span>No plan workspace</span></div>
         <div className="page-head">
           <div>
             <p className="eyebrow">Plan</p>
-            <h1 className="page-title">Start a <span className="accent">workspace.</span></h1>
-            <p className="page-sub">A workspace holds your blocks and the athletes running them.</p>
+            <h1 className="page-title">Plan workspace <span className="accent">missing.</span></h1>
+            <p className="page-sub">No plan workspace is attached to this account. Sign out and back in, or create a new account if this keeps happening.</p>
           </div>
-          <Link href="/coach" className="btn btn-primary">Go to coach</Link>
         </div>
       </AppShell>
     );
@@ -36,7 +28,7 @@ export default async function PlanPage({
 
   const [mesocycles, assignments] = await Promise.all([
     getMesocycles(ws.id),
-    getAssignmentsForWorkspace(ws.id),
+    getAssignmentsForAthleteInWorkspace(user.id, ws.id),
   ]);
   const active = assignments.filter((a) => a.active);
   const slotsByMeso = await getDaySlotsForMesocycles(mesocycles.map((m) => m.id));
@@ -45,22 +37,20 @@ export default async function PlanPage({
   return (
     <AppShell active="/plan">
       <div className="topline">
-        <span>Plan · {ws.name}</span>
-        <span>{mesocycles.length} blocks · {active.length} running</span>
+        <span>Plan · Your blocks</span>
+        <span>{mesocycles.length} blocks · {active.length} active</span>
       </div>
-
-      <WorkspaceSwitcher workspaces={workspaces} currentId={ws.id} basePath="/plan" />
 
       <div className="page-head">
         <div>
           <p className="eyebrow">Block library</p>
           <h1 className="page-title">The <span className="accent">plan.</span></h1>
           <p className="page-sub">
-            Written blocks with weekly RIR targets. Assign a block to any member
-            of the workspace — one active block per athlete, always.
+            Written blocks with weekly RIR targets. Activate one block to run it
+            on Today — only one block is active at a time.
           </p>
         </div>
-        <Link href={`/plan/new?workspace=${encodeURIComponent(ws.id)}`} className="btn btn-primary btn-lg">New mesocycle</Link>
+        <Link href="/plan/new" className="btn btn-primary btn-lg">New mesocycle</Link>
       </div>
 
       <div className="readout">
@@ -82,7 +72,7 @@ export default async function PlanPage({
         <div className="readout-cell">
           <div className="readout-k">Active now</div>
           <div className="readout-v">{String(active.length).padStart(2, '0')}</div>
-          <div className="readout-sub">Athletes running</div>
+          <div className="readout-sub">Running now</div>
         </div>
       </div>
 
@@ -98,7 +88,7 @@ export default async function PlanPage({
               Choose weeks, training days, exercises, sets, rep ranges and loads.
               RIR targets scale automatically and the deload is written in.
             </p>
-            <Link href={`/plan/new?workspace=${encodeURIComponent(ws.id)}`} className="btn btn-primary">New mesocycle</Link>
+            <Link href="/plan/new" className="btn btn-primary">New mesocycle</Link>
           </div>
         ) : (
           <div className="panel" style={{ marginTop: 16 }}>
@@ -124,19 +114,18 @@ export default async function PlanPage({
 
       <section className="sec" aria-labelledby="assignments-title">
         <div className="sec-head">
-          <h2 id="assignments-title" className="sec-title">Assignments</h2>
+          <h2 id="assignments-title" className="sec-title">Plan history</h2>
           <span className="sec-meta">{assignments.length} total</span>
         </div>
         {assignments.length === 0 ? (
           <div className="empty" style={{ marginTop: 16 }}>
-            <p className="empty-sub">Nothing assigned yet. Open a block and assign it to an athlete.</p>
+            <p className="empty-sub">No plan activated yet. Open a block and activate it to use it on Today.</p>
           </div>
         ) : (
           <div className="tbl-wrap">
             <table className="tbl">
               <thead>
                 <tr>
-                  <th>Athlete</th>
                   <th>Block</th>
                   <th>Start</th>
                   <th className="num">Status</th>
@@ -145,10 +134,6 @@ export default async function PlanPage({
               <tbody>
                 {assignments.map((a) => (
                   <tr key={a.id}>
-                    <td>
-                      <div className="cell-title">{a.athlete_name}</div>
-                      {ws.role === 'coach' && <div className="cell-sub">{a.athlete_email}</div>}
-                    </td>
                     <td>
                       <Link href={`/plan/${a.mesocycle_id}`} className="link">{a.mesocycle_name}</Link>
                     </td>

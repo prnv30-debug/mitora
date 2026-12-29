@@ -32,12 +32,13 @@ as practical, and credit reporters who want it. There is no paid bounty.
 ## Security measures already in place
 
 - Parameterised SQL only; no dynamic query construction
-- Server-side ownership and role checks on every workspace, block, session and
-  set operation (athletes cannot build or assign blocks)
+- Server-side ownership checks on every workspace, block, plan activation,
+  session and set operation (blocks can only be built, edited, or activated
+  inside the signed-in user's own workspace)
 - HttpOnly, SameSite=Lax, Secure session cookies; bcrypt (cost 12) passwords
 - Database-backed rate limits on login, registration, password-reset
   requests/consumption, verification resends, signed-in password changes,
-  2FA setup/enable/disable and verification (IP + account), invite joins (when workspace invites are enabled),
+  2FA setup/enable/disable and verification (IP + account), plan activation,
   set logging, exports, account deletion, and enabled client-error reports
   (20 per 10 minutes per IP) (hashed keys)
 - Password-reset and email-verification links use random 256-bit tokens stored

@@ -3,59 +3,21 @@ import { query, queryOne, todayDate } from './db';
 import type { Muscle } from './engine/types';
 import { getBuiltinExercises } from './seed';
 
-export type WorkspaceRow = { id: string; name: string; role: string; invite_code: string };
+export type WorkspaceRow = { id: string; name: string; role: string };
 
-// Shared by the page and AppShell, so cache it for the current request.
+// Plans live in the user's own workspace. Shared by pages in the same request.
 export const getWorkspacesForUser = cache(async (userId: string): Promise<WorkspaceRow[]> => {
   return query<WorkspaceRow>(
-    `SELECT w.id, w.name, w.invite_code, m.role
+    `SELECT w.id, w.name, m.role
      FROM memberships m JOIN workspaces w ON w.id = m.workspace_id
-     WHERE m.user_id = $1
-     ORDER BY (w.owner_id = $1) DESC, (m.role = 'coach') DESC, m.joined_at DESC, w.id`,
+     WHERE m.user_id = $1 AND w.owner_id = $1
+     ORDER BY m.joined_at DESC, w.id`,
     [userId],
   );
 });
 
-export async function getWorkspaceForUser(userId: string, workspaceId: string): Promise<WorkspaceRow | null> {
-  return queryOne<WorkspaceRow>(
-    `SELECT w.id, w.name, w.invite_code, m.role
-     FROM memberships m JOIN workspaces w ON w.id = m.workspace_id
-     WHERE m.user_id = $1 AND w.id = $2`,
-    [userId, workspaceId],
-  );
-}
-
 export async function getExercises() {
   return getBuiltinExercises();
-}
-
-export async function getSharedCoachWorkspace(
-  viewerId: string,
-  athleteId: string,
-  workspaceId = '',
-): Promise<WorkspaceRow | null> {
-  return queryOne<WorkspaceRow>(
-    `SELECT w.id, w.name, w.invite_code, viewer.role
-     FROM memberships viewer
-     JOIN workspaces w ON w.id = viewer.workspace_id
-     JOIN memberships athlete ON athlete.workspace_id = w.id AND athlete.user_id = $2
-     WHERE viewer.user_id = $1 AND viewer.role = 'coach'
-       AND ($3 = '' OR w.id = $3)
-     ORDER BY (athlete.role = 'coach') DESC, w.id
-     LIMIT 1`,
-    [viewerId, athleteId, workspaceId],
-  );
-}
-
-export type MemberRow = { id: string; name: string; email: string; role: string; joined_at: string };
-
-export async function getWorkspaceMembers(workspaceId: string): Promise<MemberRow[]> {
-  return query<MemberRow>(
-    `SELECT u.id, u.name, u.email, m.role, m.joined_at
-     FROM memberships m JOIN users u ON u.id = m.user_id
-     WHERE m.workspace_id = $1 ORDER BY m.role, u.name`,
-    [workspaceId],
-  );
 }
 
 export type MesoRow = {
@@ -144,40 +106,6 @@ export type AssignmentRow = {
   mesocycle_name: string; weeks: number; athlete_name: string; athlete_email: string;
 };
 
-export async function getActiveAssignmentForUser(userId: string): Promise<AssignmentRow | null> {
-  return queryOne<AssignmentRow>(
-    `SELECT a.*, m.name AS mesocycle_name, m.weeks, u.name AS athlete_name, u.email AS athlete_email
-     FROM assignments a
-     JOIN mesocycles m ON m.id = a.mesocycle_id
-     JOIN users u ON u.id = a.athlete_id
-     WHERE a.athlete_id = $1 AND a.active
-     ORDER BY a.created_at DESC LIMIT 1`,
-    [userId],
-  );
-}
-
-export async function getAssignmentsForWorkspace(workspaceId: string): Promise<AssignmentRow[]> {
-  return query<AssignmentRow>(
-    `SELECT a.*, m.name AS mesocycle_name, m.weeks, u.name AS athlete_name, u.email AS athlete_email
-     FROM assignments a
-     JOIN mesocycles m ON m.id = a.mesocycle_id
-     JOIN users u ON u.id = a.athlete_id
-     WHERE m.workspace_id = $1 ORDER BY a.active DESC, a.created_at DESC`,
-    [workspaceId],
-  );
-}
-
-export async function getAssignmentsForMesocycle(mesocycleId: string): Promise<AssignmentRow[]> {
-  return query<AssignmentRow>(
-    `SELECT a.*, m.name AS mesocycle_name, m.weeks, u.name AS athlete_name, u.email AS athlete_email
-     FROM assignments a
-     JOIN mesocycles m ON m.id = a.mesocycle_id
-     JOIN users u ON u.id = a.athlete_id
-     WHERE a.mesocycle_id = $1 ORDER BY a.active DESC, a.created_at DESC`,
-    [mesocycleId],
-  );
-}
-
 export async function getAssignmentsForAthleteInWorkspace(
   athleteId: string,
   workspaceId: string,
@@ -222,20 +150,6 @@ export async function getSession(id: string): Promise<SessionRow | null> {
   return queryOne<SessionRow>(`${sessionSelect} WHERE s.id = $1`, [id]);
 }
 
-export async function getAssignmentCompletion(
-  assignmentId: string,
-  week: number,
-): Promise<{ doneTotal: number; doneThisWeek: number }> {
-  const row = await queryOne<{ done_total: number; done_this_week: number }>(
-    `SELECT
-       COUNT(*) FILTER (WHERE status = 'done')::int AS done_total,
-       COUNT(*) FILTER (WHERE status = 'done' AND week = $2)::int AS done_this_week
-     FROM workout_sessions WHERE assignment_id = $1`,
-    [assignmentId, week],
-  );
-  return { doneTotal: row?.done_total ?? 0, doneThisWeek: row?.done_this_week ?? 0 };
-}
-
 export async function getRecentSessions(userId: string, limit = 20): Promise<SessionRow[]> {
   return query<SessionRow>(
     `${sessionSelect}
@@ -243,28 +157,6 @@ export async function getRecentSessions(userId: string, limit = 20): Promise<Ses
      ORDER BY s.date DESC, s.started_at DESC NULLS LAST
      LIMIT $2`,
     [userId, limit],
-  );
-}
-
-export type CoachSessionRow = {
-  id: string; date: string; status: string; day_name: string; mesocycle_name: string;
-};
-
-export async function getWorkspaceSessionsForAthlete(
-  athleteId: string,
-  workspaceId: string,
-  limit = 8,
-): Promise<CoachSessionRow[]> {
-  return query<CoachSessionRow>(
-    `SELECT s.id, s.date, s.status, COALESCE(d.name, 'Workout') AS day_name, m.name AS mesocycle_name
-     FROM workout_sessions s
-     JOIN assignments a ON a.id = s.assignment_id
-     JOIN mesocycles m ON m.id = a.mesocycle_id
-     LEFT JOIN days d ON d.id = s.day_id
-     WHERE s.athlete_id = $1 AND m.workspace_id = $2
-     ORDER BY s.date DESC, s.started_at DESC NULLS LAST, s.id DESC
-     LIMIT $3`,
-    [athleteId, workspaceId, limit],
   );
 }
 
@@ -350,16 +242,6 @@ export async function getTrackedExercises(athleteId: string): Promise<TrackedExe
   );
 }
 
-export async function getSetLogsForPrescription(prescriptionId: string, athleteId: string, limit = 30): Promise<SetLogRow[]> {
-  return query<SetLogRow>(
-    `SELECT sl.* FROM set_logs sl
-     JOIN workout_sessions s ON s.id = sl.session_id
-     WHERE sl.prescription_id = $1 AND s.athlete_id = $2
-     ORDER BY sl.logged_at DESC LIMIT $3`,
-    [prescriptionId, athleteId, limit],
-  );
-}
-
 // Latest completed sets for many prescriptions in one query, keyed by prescription id.
 export async function getLastSessionSetsForPrescriptions(
   athleteId: string,
@@ -389,55 +271,6 @@ export async function getLastSessionSetsForPrescriptions(
     out.set(key, list);
   }
   return out;
-}
-
-export type MemberAdherence = { doneCount: number; thisWeek: number; lastDate: string | null };
-
-// Adherence for every member of a workspace in one grouped query.
-export async function getWorkspaceAdherence(workspaceId: string): Promise<Map<string, MemberAdherence>> {
-  const since = new Date(Date.now() - 6 * 86400000).toISOString().slice(0, 10);
-  const today = todayDate();
-  const rows = await query<{ user_id: string; done_count: number; this_week: number; last_date: string | null }>(
-    `SELECT m.user_id,
-       COUNT(*) FILTER (WHERE s.status = 'done' AND s.date <= $2)::int AS done_count,
-       COUNT(*) FILTER (WHERE s.status = 'done' AND s.date >= $3 AND s.date <= $2)::int AS this_week,
-       MAX(s.date) FILTER (WHERE s.status = 'done' AND s.date <= $2) AS last_date
-     FROM memberships m
-     LEFT JOIN workout_sessions s ON s.athlete_id = m.user_id
-     WHERE m.workspace_id = $1
-     GROUP BY m.user_id`,
-    [workspaceId, today, since],
-  );
-  return new Map(rows.map((r) => [r.user_id, {
-    doneCount: r.done_count,
-    thisWeek: r.this_week,
-    lastDate: r.last_date,
-  }]));
-}
-
-export type AdherenceSummary = {
-  week: number; month: number; allTime: number; lastDate: string | null;
-};
-
-export async function getAthleteAdherenceSummary(athleteId: string): Promise<AdherenceSummary> {
-  const today = todayDate();
-  const weekAgo = new Date(Date.now() - 6 * 86400000).toISOString().slice(0, 10);
-  const monthAgo = new Date(Date.now() - 27 * 86400000).toISOString().slice(0, 10);
-  const row = await queryOne<{ week: number; month: number; all_time: number; last_date: string | null }>(
-    `SELECT
-       COALESCE(SUM(CASE WHEN status = 'done' AND date >= $2 AND date <= $4 THEN 1 ELSE 0 END), 0)::int AS week,
-       COALESCE(SUM(CASE WHEN status = 'done' AND date >= $3 AND date <= $4 THEN 1 ELSE 0 END), 0)::int AS month,
-       COALESCE(SUM(CASE WHEN status = 'done' AND date <= $4 THEN 1 ELSE 0 END), 0)::int AS all_time,
-       MAX(CASE WHEN status = 'done' AND date <= $4 THEN date END) AS last_date
-     FROM workout_sessions WHERE athlete_id = $1`,
-    [athleteId, weekAgo, monthAgo, today],
-  );
-  return {
-    week: row?.week ?? 0,
-    month: row?.month ?? 0,
-    allTime: row?.all_time ?? 0,
-    lastDate: row?.last_date ?? null,
-  };
 }
 
 export async function getWeeklyVolume(athleteId: string): Promise<{ muscle: Muscle; sets: number }[]> {
