@@ -279,7 +279,9 @@ export default async function WorkoutPage({ params }: { params: Promise<{ sessio
         const rirPlan = p.rir_by_week;
         const isDeload = week >= totalWeeks;
         const weekIndex = Math.min(week - 1, Math.max(rirPlan.length - 1, 0));
-        const targetRir = isDeload ? Math.max(4, rirPlan[weekIndex] ?? 2) : (rirPlan[weekIndex] ?? 2);
+        const targetRir = rirPlan[weekIndex] ?? 2;
+        const targetRirLabel = isDeload ? '3–4' : String(targetRir);
+        const initialRir = isDeload ? 4 : targetRir;
         const displayLoad = isDeload ? roundLoad(p.load_kg * 0.95) : p.load_kg;
         const decision = rxLogs.length > 0
           ? computeProgression({
@@ -308,7 +310,7 @@ export default async function WorkoutPage({ params }: { params: Promise<{ sessio
               </div>
               <div className={`ex-target${isDeload ? ' deload' : ''}`}>
                 {isDeload ? 'Deload' : 'Target'}
-                <strong>RIR {targetRir}</strong>
+                <strong>RIR {targetRirLabel}</strong>
               </div>
             </div>
 
@@ -350,7 +352,7 @@ export default async function WorkoutPage({ params }: { params: Promise<{ sessio
                       initial={{
                         weightKg: existing?.weight_kg ?? prev?.weight_kg ?? displayLoad,
                         reps: existing?.reps ?? prev?.reps ?? p.rep_max,
-                        rir: existing?.rir ?? targetRir,
+                        rir: existing?.rir ?? initialRir,
                         done: existing?.completed ?? false,
                       }}
                     />
