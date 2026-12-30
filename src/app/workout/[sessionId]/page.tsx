@@ -27,11 +27,11 @@ import { ExerciseNote } from './exercise-note';
 import { PlateCalculator } from './plate-calculator';
 
 const adviceText: Record<string, string> = {
-  increase: 'All sets hit the top of the range at target RIR — add one step next exposure.',
-  hold_reps: 'In range but short of the ceiling — hold the load and add reps next time.',
-  hold: 'Missed the rep floor — hold this load for another exposure.',
-  reduce: 'Two consecutive misses — the next exposure drops 5%.',
-  deload: 'Deload week — drop 5% and keep RIR at 3–4.',
+  increase: 'All sets hit the top of the range at target RIR. Add one step next exposure.',
+  hold_reps: 'In range but short of the ceiling. Hold the load and add reps next time.',
+  hold: 'Missed the rep floor. Hold this load for another exposure.',
+  reduce: 'Two consecutive misses. The next exposure drops 5%.',
+  deload: 'Deload week. Drop 5% and keep RIR at 3–4.',
 };
 
 export default async function WorkoutPage({ params }: { params: Promise<{ sessionId: string }> }) {
@@ -189,7 +189,7 @@ export default async function WorkoutPage({ params }: { params: Promise<{ sessio
                 <form action={finishSessionAction} className="finish-form">
                   <input type="hidden" name="sessionId" value={session.id} />
                   <label className="sr-only" htmlFor="note">Workout note</label>
-                  <input id="note" name="note" className="inp" placeholder="Workout note — optional" maxLength={200} />
+                  <input id="note" name="note" className="inp" placeholder="Workout note (optional)" maxLength={200} />
                   <button type="submit" className="btn btn-primary">Finish workout</button>
                 </form>
               ) : (
@@ -367,7 +367,7 @@ export default async function WorkoutPage({ params }: { params: Promise<{ sessio
 
             {decision && (
               <p className="ex-advice" data-action={decision.action}>
-                Next exposure — {adviceText[decision.action] ?? decision.reason}
+                Next exposure: {adviceText[decision.action] ?? decision.reason}
               </p>
             )}
             {p.notes && (
@@ -391,7 +391,7 @@ export default async function WorkoutPage({ params }: { params: Promise<{ sessio
           <form action={finishSessionAction} className="finish-form">
             <input type="hidden" name="sessionId" value={session.id} />
             <label className="sr-only" htmlFor="note">Session note</label>
-            <input id="note" name="note" className="inp" placeholder="Session note — optional" maxLength={200} />
+            <input id="note" name="note" className="inp" placeholder="Session note (optional)" maxLength={200} />
             <button type="submit" className="btn btn-primary">Finish session</button>
           </form>
         ) : (

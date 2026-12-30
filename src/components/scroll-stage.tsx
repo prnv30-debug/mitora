@@ -354,9 +354,9 @@ export default function ScrollStage() {
               </span>
             </h1>
             <p className={styles.lede}>
-              Mitora writes the block down — weeks, days, sets, rep ranges, RIR
-              targets — then reads your logged sets and decides the next load.
-              No program hopping. No streak guilt. Just the next honest exposure.
+              Mitora writes the block down: weeks, days, sets, rep ranges, RIR
+              targets. Then it reads your logged sets and decides the next load.
+              No program hopping. No streak guilt. Just the next logged set.
             </p>
             <div className={styles.ctas}>
               <Link href="/register" className={`btn btn-primary btn-lg ${styles.heroCta}`}>
@@ -406,7 +406,7 @@ export default function ScrollStage() {
 
               <div className={styles.featInner}>
                 <div className={styles.featTopline}>
-                  <span>Feature log — 01 / 04</span>
+                  <span>Feature log · 01 / 04</span>
                   <span>Week 03 / 05 · Push A</span>
                 </div>
 
@@ -494,7 +494,7 @@ export default function ScrollStage() {
                 </div>
 
                 <div className={styles.featFoot}>
-                  <span>Rule 01 — Top range, add a step</span>
+                  <span>Rule 01 · Top range, add a step</span>
                   <span>The bar does not move on vibes.</span>
                 </div>
               </div>

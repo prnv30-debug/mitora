@@ -32,7 +32,7 @@ export default async function TwoFactorPage() {
             The ledger <span className="accent">for lifters.</span>
           </h1>
           <p className="auth-poster-sub">
-            One more check before the session opens. Your password was accepted —
+            One more check before the session opens. Your password was accepted.
             confirm it&apos;s really you with your second factor.
           </p>
         </div>
