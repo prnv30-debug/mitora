@@ -2,11 +2,7 @@
 
 import { useState } from 'react';
 import type { WeightUnit } from '@/lib/format';
-
-const PLATES: Record<WeightUnit, number[]> = {
-  kg: [25, 20, 15, 10, 5, 2.5, 1.25],
-  lb: [45, 35, 25, 10, 5, 2.5],
-};
+import { calculatePlates } from '@/lib/plates';
 
 function fmt(n: number) {
   return Number.isInteger(n) ? String(n) : String(Math.round(n * 100) / 100);
@@ -18,22 +14,8 @@ export function PlateCalculator({ unit }: { unit: WeightUnit }) {
   const [bar, setBar] = useState(String(barDefault));
   const [open, setOpen] = useState(false);
 
-  const targetNum = Number(target);
-  const barNum = Number(bar);
-  const hasInput = Number.isFinite(targetNum) && targetNum > 0 && Number.isFinite(barNum) && barNum >= 0;
-  const perSide = hasInput ? Math.max(0, (targetNum - barNum) / 2) : 0;
-  const plates: number[] = [];
-  let left = perSide;
-  if (hasInput) {
-    for (const p of PLATES[unit]) {
-      while (left >= p - 1e-9) {
-        plates.push(p);
-        left -= p;
-      }
-    }
-  }
-  const targetTooLight = hasInput && targetNum < barNum;
-  const approximate = hasInput && left > 0.01 && !targetTooLight;
+  const { hasInput, perSide: plates, tooLight: targetTooLight, approximate, closest, shortBy } =
+    calculatePlates(Number(target), Number(bar), unit);
 
   return (
     <details
@@ -88,7 +70,7 @@ export function PlateCalculator({ unit }: { unit: WeightUnit }) {
                 </div>
                 {approximate && (
                   <span className="hint" style={{ marginTop: 6 }}>
-                    Closest load: {fmt(targetNum - left * 2)} {unit} ({fmt(left * 2)} {unit} short).
+                    Closest load: {fmt(closest)} {unit} ({fmt(shortBy)} {unit} short).
                   </span>
                 )}
               </>

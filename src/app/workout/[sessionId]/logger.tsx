@@ -62,7 +62,7 @@ export function SetRow({
         try {
           queuePendingLog(payload);
         } catch {
-          setErr('Network error — set not saved.');
+          setErr('Network error. Set not saved.');
           return;
         }
         setDone(true);
@@ -100,7 +100,7 @@ export function SetRow({
           detail: { sessionExerciseId, weightKg, reps: Number(reps) },
         }));
       } catch {
-        setErr('Network error — set not undone.');
+        setErr('Network error. Set not undone.');
       }
     });
   }
@@ -184,7 +184,7 @@ export function SetRow({
     {offline && (
       <tr>
         <td colSpan={6} role="status" style={{ paddingTop: 0, color: 'var(--dim)', fontSize: 10 }}>
-          Saved offline at {fmtWeightValue(toKg(Number(weight), unit), unit)} {unit} — will sync when you reconnect.
+          Saved offline at {fmtWeightValue(toKg(Number(weight), unit), unit)} {unit}. It will sync when you reconnect.
         </td>
       </tr>
     )}

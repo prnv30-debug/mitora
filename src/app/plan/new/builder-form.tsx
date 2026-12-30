@@ -162,7 +162,7 @@ export function BuilderForm({
                     <input id="name" name="name" className="inp" value={name} onChange={(e) => setName(e.target.value)} required maxLength={80} />
                   </div>
                   <div className="field">
-                    <label className="label" htmlFor="weeks">Weeks — including deload</label>
+                    <label className="label" htmlFor="weeks">Weeks (including deload)</label>
                     <input
                       id="weeks" name="weeks" className="inp inp-num" type="number" min={3} max={8}
                       value={weeks}

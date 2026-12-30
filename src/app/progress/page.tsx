@@ -178,8 +178,8 @@ export default async function ProgressPage({
                 );
               })}
               <p className="hint" style={{ marginTop: 12, lineHeight: 1.7 }}>
-                Counted as primary = 1 set, secondary = 0.5 set. Amber passes MRV —
-                often too much for one week; individual variation applies.
+                Counted as primary = 1 set, secondary = 0.5 set. Amber passes MRV, which is
+                often too much for one week. Individual variation applies.
               </p>
             </div>
           )}

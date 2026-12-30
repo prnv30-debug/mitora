@@ -22,7 +22,7 @@ export function EnableTotpForm({ setupState }: { setupState: 'pending' | 'enable
           ))}
         </ul>
         <p className="hint">
-          Each code works once. Store them somewhere safe — they will not be shown again.
+          Each code works once. Store them somewhere safe. They will not be shown again.
         </p>
         <Link href="/settings?twofa=enabled" className="btn btn-primary">Back to settings</Link>
       </div>

@@ -44,10 +44,10 @@ Change `app.mitora.training` in `mobile/capacitor.config.json`,
 
 Mitora is a training ledger for lifters who plan their work and log every set.
 
-- Write training blocks in weeks with planned sets, rep ranges, load, and rest.
-- Run a block in the gym with a live logger for weight, reps, and RIR.
+- Write training blocks in weeks with planned sets, rep ranges, load, and rest, or start from Push/Pull/Legs, Upper/Lower, or Full body templates.
+- Run a block in the gym with a live logger for weight, reps, and RIR. Use kg or lb, add notes and a plate calculator, and keep logging when the network drops.
 - Let double progression choose the next load from your logged sets.
-- Review weekly hard-set volume, e1RM trends, and session history.
+- Add your own exercises, set rest-timer alerts, and review personal records, e1RM trends, body weight, and weekly hard-set volume.
 - Export every logged set as CSV, and delete your account and data in Settings.
 
 Mitora is a training organizer, not medical advice. Train safely.
@@ -110,10 +110,11 @@ access.
 5. In Play Console: create the app, enable Play App Signing, complete the Data
    safety form and content rating, add the store listing assets, set the account
    deletion URL, and roll out to internal testing before production.
-6. Data safety answers: collects name, email, fitness info, and user content
-   (session notes); encrypted in transit; not shared with third parties except
-   service providers (Vercel, Neon, email provider); no ads or tracking; users
-   can delete data in the app and via the deletion URL.
+6. Data safety answers: collects name, email, fitness info, health info
+   (optional body weight entries), and user content (custom exercises and
+   notes); encrypted in transit; not shared with third parties except service
+   providers (Vercel, Neon, email provider); no ads or tracking; users can
+   delete data in the app and via the deletion URL.
 
 ## App Store checklist
 
@@ -136,9 +137,9 @@ access.
    account deletion URLs, and add review notes with the review account.
 6. App Review note: hybrid apps are checked under Guideline 4.2 (minimum
    functionality). The shell includes native splash, status bar safe areas,
-   Android back navigation, and an installed app experience. If Apple asks for
-   more native value, add native capabilities (for example local rest-timer
-   notifications) before resubmitting.
+   Android back navigation, offline set queueing, and native local rest-timer
+   notifications. If Apple still asks for more native value, add another
+   native capability before resubmitting.
 
 ## Releases and live updates
 
@@ -155,8 +156,11 @@ access.
 
 - No third-party SDKs, ads, or analytics packages are bundled. Vercel Speed
   Insights is loaded by the web app; it is cookie-less and first-party.
-- The app requests only the Android `INTERNET` permission. It does not request
-  camera, microphone, location, contacts, or health-store access.
+- The app requests Android `INTERNET` and `POST_NOTIFICATIONS`. The
+  notification permission is optional and is used only for rest-timer alerts.
+  It does not request camera, microphone, location, contacts, or health-store
+  access. Body weight entries are typed by the user and are not read from or
+  written to Health Connect or Apple Health.
 - Cleartext HTTP is disabled on Android; iOS uses default App Transport
   Security with HTTPS only.
 - Android backup and iOS data extraction are not used for credentials; users
@@ -170,3 +174,5 @@ access.
 - Review test account in production.
 - Final store screenshots (and optional preview video).
 - Privacy/data-safety form submission and store review answers.
+- A native build and on-device check of rest-timer notifications (cannot be
+  done from this repository host).

@@ -10,7 +10,7 @@
     "db:migrate": "node scripts/migrate.mjs",
     "store:assets": "node scripts/generate-store-assets.mjs",
     "db:cleanup": "node scripts/cleanup.mjs",
-    "test": "node --test src/lib/engine/progression.test.ts src/lib/totp.test.ts src/lib/device.test.ts src/lib/monitoring.test.ts",
+    "test": "node --test src/lib/engine/progression.test.ts src/lib/totp.test.ts src/lib/device.test.ts src/lib/monitoring.test.ts src/lib/format.test.ts src/lib/plates.test.ts",
     "test:security": "node scripts/security-e2e.mjs",
     "test:csp": "node scripts/csp-check.mjs",
     "test:email": "node scripts/email-e2e.mjs"

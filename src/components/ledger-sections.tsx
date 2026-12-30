@@ -5,10 +5,10 @@ import LedgerReveal from './ledger-reveal';
 import styles from './ledger-sections.module.css';
 
 const stats = [
-  { value: 12480, decimals: 0, suffix: '', display: '12,480', label: 'Sessions filed', fill: 82 },
-  { value: 1.42, decimals: 2, suffix: 'M', display: '1.42M', label: 'Kilograms moved', fill: 94 },
-  { value: 3912, decimals: 0, suffix: '', display: '3,912', label: 'PRs recorded', fill: 68 },
-  { value: 98.2, decimals: 1, suffix: '%', display: '98.2%', label: 'Sessions finished', fill: 98 },
+  { value: 22, decimals: 0, suffix: '', display: '22', label: 'Built-in exercises', fill: 55 },
+  { value: 4, decimals: 0, suffix: '', display: '4', label: 'Progression rules', fill: 40 },
+  { value: 0, decimals: 0, suffix: '', display: '0', label: 'Ads or trackers', fill: 4 },
+  { value: 2, decimals: 0, suffix: '', display: '2', label: 'Weight units (kg / lb)', fill: 30 },
 ];
 
 const rumorTags = ['Notes app', '2019 PDF', 'Mirror metrics'];
@@ -19,7 +19,7 @@ const rules = [
     k: 'Top range',
     t: 'Add a step',
     signal: 'Load +2.5 kg',
-    d: 'Every set reaches the top of the rep range at the target RIR. Next exposure adds 2.5 kg — or whatever the block prescribes.',
+    d: 'Every set reaches the top of the rep range at the target RIR. The next exposure adds the step set in the block, for example 2.5 kg.',
   },
   {
     k: 'In range',
@@ -44,53 +44,50 @@ const rules = [
 const receipts = [
   {
     result: '+22.5 kg',
-    lift: 'Bench press · 14 weeks',
+    lift: 'Bench press · 14-week sample block',
     start: '55.0',
     now: '77.5',
     gain: 78,
-    quote:
-      '“I stopped changing programs every three weeks. The block told me what to do, and the bar told me if it worked.”',
-    person: 'Priya S. · 74 kg · 42 sessions',
+    note:
+      'Weeks 1 to 4 held the load while reps reached the top of the range. Week 5 added 2.5 kg. Week 14 was a deload at 5% less.',
   },
   {
     result: '+32.5 kg',
-    lift: 'Back squat · 9 weeks',
+    lift: 'Back squat · 9-week sample block',
     start: '120.0',
     now: '152.5',
     gain: 88,
-    quote:
-      '“Deload week is the only reason my knees still speak to me. Then the load went up again.”',
-    person: 'Marcus T. · 92 kg · 27 sessions',
+    note:
+      'Three load increases across the block. The final week dropped 5% to recover before the next block started.',
   },
   {
     result: '+12.5 kg',
-    lift: 'Overhead press · 18 weeks',
+    lift: 'Overhead press · 18-week sample block',
     start: '30.0',
     now: '42.5',
     gain: 72,
-    quote:
-      '“First bodyweight pull-up in week six. By week eighteen I did five, and the press kept climbing.”',
-    person: 'Ana R. · 61 kg · 54 sessions',
+    note:
+      'Small steps on a slow lift. Each increase waited for every set to reach the top of the range at the target RIR.',
   },
 ];
 
 const rows = [
-  { athlete: 'Priya S.', lift: 'Barbell Bench Press', start: '55.0', now: '77.5', delta: '+22.5', weeks: '14' },
-  { athlete: 'Marcus T.', lift: 'Barbell Back Squat', start: '120.0', now: '152.5', delta: '+32.5', weeks: '9' },
-  { athlete: 'Ana R.', lift: 'Overhead Press', start: '30.0', now: '42.5', delta: '+12.5', weeks: '18' },
-  { athlete: 'Dev K.', lift: 'Romanian Deadlift', start: '140.0', now: '175.0', delta: '+35.0', weeks: '12' },
+  { athlete: 'Sample 01', lift: 'Barbell Bench Press', start: '55.0', now: '77.5', delta: '+22.5', weeks: '14' },
+  { athlete: 'Sample 02', lift: 'Barbell Back Squat', start: '120.0', now: '152.5', delta: '+32.5', weeks: '9' },
+  { athlete: 'Sample 03', lift: 'Overhead Press', start: '30.0', now: '42.5', delta: '+12.5', weeks: '18' },
+  { athlete: 'Sample 04', lift: 'Romanian Deadlift', start: '140.0', now: '175.0', delta: '+35.0', weeks: '12' },
 ];
 
 export default function LedgerSections() {
   return (
     <LedgerReveal>
-      <section className={styles.strip} aria-label="Platform numbers">
+      <section className={styles.strip} aria-label="Product facts">
         <div className={styles.stripTop}>
           <span>
             <i className={styles.liveDot} aria-hidden="true" />
-            Ledger preview — sample data
+            Product facts
           </span>
-          <span>Illustrative entries / kg moved</span>
+          <span>Built-in counts, no inflated numbers</span>
         </div>
         <div className={styles.stats}>
           {stats.map((stat, index) => (
@@ -128,12 +125,12 @@ export default function LedgerSections() {
         <div className={styles.story}>
           <article className={styles.storyCol} data-reveal="left">
             <span className={styles.storyGhost} aria-hidden="true">Rumor</span>
-            <p className={styles.eyebrow}>01 — The problem</p>
+            <p className={styles.eyebrow}>01 · The problem</p>
             <h2 className={styles.h2}>Most training is a rumor.</h2>
             <p className={styles.storyBody}>
               A notes app full of numbers nobody reads. A program PDF from 2019.
               Loads chosen by feel, progress judged by the mirror. One missed
-              week and the story collapses — so the next program starts from
+              week and the story collapses, so the next program starts from
               zero.
             </p>
             <ul className={styles.tagList} aria-label="Rumor inputs">
@@ -145,7 +142,7 @@ export default function LedgerSections() {
 
           <article className={styles.storyCol} data-tone="volt" data-reveal="right">
             <span className={styles.storyGhost} aria-hidden="true">Record</span>
-            <p className={styles.eyebrow}>02 — The protocol</p>
+            <p className={styles.eyebrow}>02 · The protocol</p>
             <h2 id="protocol-title" className={styles.h2}>One decision per exposure.</h2>
             <p className={styles.storyBody}>
               Mitora keeps the block, the set logs and the next load in one
@@ -213,25 +210,25 @@ export default function LedgerSections() {
       >
         <header className={styles.sectionHead} data-reveal="up">
           <div>
-            <p className={styles.eyebrow}>03 / Receipts</p>
-            <h2 id="receipts-title" className={styles.h2}>Results, not resolutions.</h2>
+            <p className={styles.eyebrow}>03 / Worked example</p>
+            <h2 id="receipts-title" className={styles.h2}>How a block adds up.</h2>
           </div>
           <p className={styles.headBody}>
-            An illustrative sample: three lifters, three written blocks, one
-            protocol. Deltas are estimated 1RM from the first exposure to the
-            most recent.
+            Three worked examples from the default rules. These are sample
+            entries, not customer results. Deltas are estimated 1RM from the
+            first exposure to the most recent.
           </p>
         </header>
 
         <div className={styles.receiptGrid}>
           {receipts.map((receipt, index) => (
             <article
-              key={receipt.person}
+              key={receipt.lift}
               className={`${styles.receipt} ${index === 1 ? styles.receiptFeatured : ''}`}
               data-reveal="up"
             >
               <div className={styles.receiptTop}>
-                <span>Sample ledger entry</span>
+                <span>Worked example</span>
                 <span>№ 0{index + 1}</span>
               </div>
               <div className={styles.receiptResult}>{receipt.result}</div>
@@ -245,8 +242,8 @@ export default function LedgerSections() {
                   <i style={{ '--gain': `${receipt.gain}%` } as CSSProperties} />
                 </div>
               </div>
-              <p className={styles.receiptQuote}>{receipt.quote}</p>
-              <div className={styles.receiptPerson}>{receipt.person}</div>
+              <p className={styles.receiptQuote}>{receipt.note}</p>
+              <div className={styles.receiptPerson}>Illustrative sample data</div>
             </article>
           ))}
         </div>
@@ -259,12 +256,12 @@ export default function LedgerSections() {
       >
         <header className={styles.sectionHead} data-reveal="up">
           <div>
-            <p className={styles.eyebrow}>04 — The ledger</p>
-            <h2 id="ledger-title" className={styles.h2}>It does not flatter you.</h2>
+            <p className={styles.eyebrow}>04 · The ledger</p>
+            <h2 id="ledger-title" className={styles.h2}>Every number comes from a logged set.</h2>
           </div>
           <p className={styles.headBody}>
-            Estimated 1RM, start of block to now. Every number below is backed
-            by logged sets — no peaking, no straps, no cropping.
+            Estimated 1RM, start of block to now. Every figure below comes from
+            a logged set in a sample ledger.
           </p>
         </header>
 
@@ -362,7 +359,7 @@ export default function LedgerSections() {
             </h2>
             <p className={styles.finalBody} data-reveal="up">
               New accounts open with a clean ledger. Pick any exercises from the
-              full library and log your first workout — no sample history, no
+              full library and log your first workout. No sample history and no
               plan required.
             </p>
             <div className={styles.finalCtas} data-reveal="up">

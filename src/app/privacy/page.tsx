@@ -12,18 +12,19 @@ export const metadata: Metadata = {
 export default function PrivacyPage() {
   return (
     <LegalLayout
-      kicker="Legal · Last updated 29 December 2026"
+      kicker="Legal · Last updated 30 December 2026"
       title="Privacy"
       accent="policy."
       lede="Mitora is a training ledger, not an ad network. This page says plainly what we store, why we store it, and how to get rid of it."
     >
       <h2>What we collect</h2>
       <ul>
-        <li><strong>Account details</strong> — your name, email address, and a password hash (bcrypt; we never store your password).</li>
-        <li><strong>Email verification and reset tokens</strong> — random single-use tokens stored only as SHA-256 hashes with an expiry timestamp; deleted when used or expired.</li>
-        <li><strong>Training data</strong> — blocks, prescriptions, sessions, set logs, and notes you create.</li>
-        <li><strong>Session cookie</strong> — one essential <code>mitora_session</code> cookie that keeps you signed in for 30 days.</li>
-        <li><strong>Server logs</strong> — standard request logs kept by our hosting provider for security and debugging.</li>
+        <li><strong>Account details</strong>: your name, email address, and a password hash (bcrypt; we never store your password).</li>
+        <li><strong>Email verification and reset tokens</strong>: random single-use tokens stored only as SHA-256 hashes with an expiry timestamp; deleted when used or expired.</li>
+        <li><strong>Training data</strong>: blocks, prescriptions, sessions, set logs, custom exercises, exercise notes, session notes, and your weight unit setting (kg or lb).</li>
+        <li><strong>Body weight entries</strong>: optional weight and date entries you add on the Progress page. This is health and fitness data. It is private to your account and is deleted with your account.</li>
+        <li><strong>Session cookie</strong>: one essential <code>mitora_session</code> cookie that keeps you signed in for 30 days.</li>
+        <li><strong>Server logs</strong>: standard request logs kept by our hosting provider for security and debugging.</li>
       </ul>
       <p>
         We do not run advertising trackers, and we do not sell or rent personal
@@ -32,10 +33,27 @@ export default function PrivacyPage() {
         app fast; it does not build a profile of you.
       </p>
 
+      <h2>What stays on your device</h2>
+      <p>
+        A few settings and pending items are stored only in your browser or app
+        storage, not on our servers: your weight unit, whether rest-timer alerts
+        are on, and sets logged while you are offline. Queued sets are sent to
+        your account when the connection returns. You can clear this data by
+        clearing site data or signing out and removing the app.
+      </p>
+
+      <h2>Notifications</h2>
+      <p>
+        Rest-timer alerts are local to your device. With your permission, the
+        browser or app shows a notification when rest ends. Mitora does not use
+        push notification servers and does not send marketing messages.
+      </p>
+
       <h2>Why we store it</h2>
       <p>
         Account details authenticate you. Training data exists to show your
-        ledger and compute progression. That is the whole purpose.
+        ledger and compute progression. Body weight entries exist only to show
+        your own weight history on the Progress page. That is the whole purpose.
       </p>
 
       <h2>Where it lives</h2>
@@ -60,8 +78,9 @@ export default function PrivacyPage() {
       <h2>How to delete it</h2>
       <p>
         Open <strong>Settings</strong> inside the app and use the delete-account
-        control. It removes your account, sessions, and personal workspace
-        (including its blocks and logs) immediately. The steps are also on the{' '}
+        control. It removes your account, sessions, body weight entries, custom
+        exercises, notes, and personal workspace (including its blocks and logs)
+        immediately. The steps are also on the{' '}
         <Link href="/account-deletion">account deletion page</Link>. If you
         cannot sign in, message us on{' '}
         <a href={WHATSAPP_URL} target="_blank" rel="noopener noreferrer">WhatsApp</a>{' '}
@@ -71,8 +90,9 @@ export default function PrivacyPage() {
       <h2>Your choices</h2>
       <p>
         You can update your training data at any time in the app, clear your
-        session by signing out, or request a copy of your data via WhatsApp. We
-        will respond within a reasonable period.
+        session by signing out, or request a copy of your data via WhatsApp. The
+        CSV export in Settings includes every logged set. We will respond within
+        a reasonable period.
       </p>
 
       <h2>Children</h2>
