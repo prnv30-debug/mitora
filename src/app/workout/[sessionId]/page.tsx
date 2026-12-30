@@ -9,11 +9,12 @@ import {
   getLastSessionSetsForPrescriptions,
   getSessionExercises,
   getLastDoneSetsForExercises,
-  getExercises,
+  getUserExercises,
+  getExerciseNotes,
   type SetLogRow,
 } from '@/lib/queries';
 import { finishSessionAction, repeatWorkoutAction } from '@/lib/actions';
-import { fmtKg, fmtDate } from '@/lib/format';
+import { fmtWeight, fmtDate } from '@/lib/format';
 import { computeProgression, roundLoad } from '@/lib/engine/progression';
 import { SetRow } from './logger';
 import { RestTimer } from './rest-timer';
@@ -22,6 +23,8 @@ import { PrToast } from './pr-toast';
 import { ExercisePicker } from './exercise-picker';
 import { FreeformExercise } from './freeform-logger';
 import { DiscardWorkoutButton } from './discard-button';
+import { ExerciseNote } from './exercise-note';
+import { PlateCalculator } from './plate-calculator';
 
 const adviceText: Record<string, string> = {
   increase: 'All sets hit the top of the range at target RIR — add one step next exposure.',
@@ -41,8 +44,10 @@ export default async function WorkoutPage({ params }: { params: Promise<{ sessio
     const [exercises, logs, allExercises] = await Promise.all([
       getSessionExercises(session.id),
       getSetLogsForSession(session.id),
-      getExercises(),
+      getUserExercises(user.id),
     ]);
+    const unit = user.weightUnit;
+    const notes = await getExerciseNotes(user.id, exercises.map((ex) => ex.exercise_id));
     const logsByExercise = new Map<string, SetLogRow[]>();
     for (const log of logs) {
       if (!log.session_exercise_id) continue;
@@ -66,7 +71,7 @@ export default async function WorkoutPage({ params }: { params: Promise<{ sessio
     return (
       <AppShell active="/today">
         <RestTimer />
-        <PrToast />
+        <PrToast unit={unit} />
 
         <div className="topline">
           <Link href="/today">← Today</Link>
@@ -84,7 +89,7 @@ export default async function WorkoutPage({ params }: { params: Promise<{ sessio
               <div className="log-sub">
                 <span><LiveSetCount initial={doneSets} /> logged</span>
                 <span>{exercises.length} {exercises.length === 1 ? 'exercise' : 'exercises'}</span>
-                <span><LiveVolume initial={totalVolume} /> volume</span>
+                <span><LiveVolume initial={totalVolume} unit={unit} /> volume</span>
                 {isDone && session.note ? <span>“{session.note}”</span> : null}
               </div>
             </div>
@@ -131,6 +136,8 @@ export default async function WorkoutPage({ params }: { params: Promise<{ sessio
                 rir: p.rir,
               }))}
               disabled={readOnly}
+              unit={unit}
+              note={notes.get(ex.exercise_id)}
             />
           );
         })}
@@ -160,7 +167,7 @@ export default async function WorkoutPage({ params }: { params: Promise<{ sessio
         {readOnly ? (
           <div className="finish-bar">
             <div className="finish-meta">
-              {isDone ? 'Filed' : 'Skipped'} · <LiveSetCount initial={doneSets} /> · <LiveVolume initial={totalVolume} /> volume
+              {isDone ? 'Filed' : 'Skipped'} · <LiveSetCount initial={doneSets} /> · <LiveVolume initial={totalVolume} unit={unit} /> volume
             </div>
             <div className="row" style={{ flexWrap: 'wrap' }}>
               <form action={repeatWorkoutAction}>
@@ -174,7 +181,7 @@ export default async function WorkoutPage({ params }: { params: Promise<{ sessio
         ) : (
           <div className="finish-bar">
             <div className="finish-meta">
-              <LiveSetCount initial={doneSets} /> · <LiveVolume initial={totalVolume} /> volume
+              <LiveSetCount initial={doneSets} /> · <LiveVolume initial={totalVolume} unit={unit} /> volume
             </div>
             <div className="row" style={{ flexWrap: 'wrap', justifyContent: 'flex-end' }}>
               <DiscardWorkoutButton sessionId={session.id} />
@@ -212,6 +219,8 @@ export default async function WorkoutPage({ params }: { params: Promise<{ sessio
     prescriptions.map((p) => p.id),
     session.id,
   );
+  const unit = user.weightUnit;
+  const notes = await getExerciseNotes(user.id, [...new Set(prescriptions.map((p) => p.exercise_id))]);
 
   const week = session.week ?? 1;
   const totalWeeks = session.total_weeks ?? 1;
@@ -225,7 +234,7 @@ export default async function WorkoutPage({ params }: { params: Promise<{ sessio
   return (
     <AppShell active="/today">
       <RestTimer />
-      <PrToast />
+      <PrToast unit={unit} />
 
       <div className="topline">
         <Link href="/today">← Today</Link>
@@ -286,7 +295,7 @@ export default async function WorkoutPage({ params }: { params: Promise<{ sessio
             })
           : null;
         const prevSummary = last.length > 0
-          ? last.map((l) => `${fmtKg(l.weight_kg)}×${l.reps}@${l.rir}`).join(' · ')
+          ? last.map((l) => `${fmtWeight(l.weight_kg, unit)}×${l.reps}@${l.rir}`).join(' · ')
           : 'First exposure';
 
         return (
@@ -297,7 +306,7 @@ export default async function WorkoutPage({ params }: { params: Promise<{ sessio
                 <h2 id={`ex-${p.id}`} className="ex-name">{p.exercise_name}</h2>
                 <div className="ex-meta">
                   <span>{p.sets} × {p.rep_min}–{p.rep_max}</span>
-                  <span>Load <span className="hi">{fmtKg(displayLoad)} kg</span>{isDeload ? ' · −5%' : ''}</span>
+                  <span>Load <span className="hi">{fmtWeight(displayLoad, unit)}</span>{isDeload ? ' · −5%' : ''}</span>
                   <span>Rest {Math.round(p.rest_sec / 60)} min</span>
                   <span>Prev <span className="hi">{prevSummary}</span></span>
                 </div>
@@ -321,7 +330,7 @@ export default async function WorkoutPage({ params }: { params: Promise<{ sessio
                 <tr>
                   <th>Set</th>
                   <th>Previous</th>
-                  <th>Weight kg</th>
+                  <th>Weight {unit}</th>
                   <th>Reps</th>
                   <th>RIR</th>
                   <th><span className="sr-only">Log set</span></th>
@@ -341,6 +350,7 @@ export default async function WorkoutPage({ params }: { params: Promise<{ sessio
                       setIndex={i}
                       restSec={p.rest_sec}
                       disabled={readOnly}
+                      unit={unit}
                       logId={existing?.id}
                       prev={prev ? { weightKg: prev.weight_kg, reps: prev.reps, rir: prev.rir, done: prev.completed } : undefined}
                       initial={{
@@ -366,6 +376,9 @@ export default async function WorkoutPage({ params }: { params: Promise<{ sessio
                 <span>{p.notes}</span>
               </div>
             )}
+
+            <PlateCalculator unit={unit} />
+            <ExerciseNote exerciseId={p.exercise_id} note={notes.get(p.exercise_id) ?? ''} />
           </section>
         );
       })}

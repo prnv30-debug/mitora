@@ -1,6 +1,6 @@
 import { AppShell } from '@/components/shell';
 import { requireUser } from '@/lib/auth';
-import { getWorkspacesForUser, getExercises } from '@/lib/queries';
+import { getWorkspacesForUser, getUserExercises } from '@/lib/queries';
 import { ensureBuiltinExercises } from '@/lib/seed';
 import { BuilderForm } from './builder-form';
 
@@ -26,7 +26,7 @@ export default async function NewMesocyclePage() {
       </AppShell>
     );
   }
-  const exercises = await getExercises();
+  const exercises = await getUserExercises(user.id);
 
   return (
     <AppShell active="/plan">
@@ -49,6 +49,7 @@ export default async function NewMesocyclePage() {
 
       <BuilderForm
         workspaceId={ws.id}
+        unit={user.weightUnit}
         exercises={exercises.map((e) => ({ id: e.id, name: e.name, primary: e.primary }))}
       />
     </AppShell>

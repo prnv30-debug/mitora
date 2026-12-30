@@ -1,11 +1,11 @@
 'use client';
 
 import { useEffect, useRef, useState } from 'react';
-import { fmtKg } from '@/lib/format';
+import { fmtWeight, type WeightUnit } from '@/lib/format';
 
 type PrDetail = { exercise: string; e1rm: number };
 
-export function PrToast() {
+export function PrToast({ unit }: { unit: WeightUnit }) {
   const [pr, setPr] = useState<PrDetail | null>(null);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
@@ -30,7 +30,7 @@ export function PrToast() {
     <div className="pr-toast" role="status">
       <span className="pr-toast-tag">New PR</span>
       <span className="pr-toast-name">{pr.exercise}</span>
-      <span className="pr-toast-val">{fmtKg(pr.e1rm)} kg e1RM</span>
+      <span className="pr-toast-val">{fmtWeight(pr.e1rm, unit)} e1RM</span>
       <button
         type="button"
         className="icon-btn"

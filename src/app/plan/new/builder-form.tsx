@@ -6,7 +6,7 @@ import {
   updateMesocycleAction,
   type ActionState,
 } from '@/lib/actions';
-import { muscleLabel } from '@/lib/format';
+import { muscleLabel, type WeightUnit } from '@/lib/format';
 
 type Ex = { id: string; name: string; primary: string[] };
 export type BuilderRx = { exerciseId: string; sets: number; repMin: number; repMax: number; loadKg: number; stepKg: number; restSec: number };
@@ -15,9 +15,29 @@ type Day = BuilderDay;
 
 export type BuilderInitial = { name: string; weeks: number; days: BuilderDay[] };
 
-const DEFAULT_RX = (exerciseId: string): BuilderRx => ({
-  exerciseId, sets: 3, repMin: 6, repMax: 10, loadKg: 40, stepKg: 2.5, restSec: 150,
+const DEFAULT_RX = (exerciseId: string, unit: WeightUnit): BuilderRx => ({
+  exerciseId, sets: 3, repMin: 6, repMax: 10,
+  loadKg: unit === 'lb' ? 95 : 40, stepKg: unit === 'lb' ? 5 : 2.5, restSec: 150,
 });
+
+type TemplateKind = 'ppl' | 'upper_lower' | 'full';
+
+const TEMPLATE_DAYS: Record<TemplateKind, Array<{ name: string; lifts: string[] }>> = {
+  ppl: [
+    { name: 'Push', lifts: ['Barbell Bench Press', 'Overhead Press', 'Triceps Pushdown'] },
+    { name: 'Pull', lifts: ['Pull-Up', 'Barbell Row', 'Lat Pulldown', 'Dumbbell Curl'] },
+    { name: 'Legs', lifts: ['Barbell Back Squat', 'Romanian Deadlift', 'Leg Press', 'Standing Calf Raise'] },
+  ],
+  upper_lower: [
+    { name: 'Upper', lifts: ['Barbell Bench Press', 'Barbell Row', 'Overhead Press', 'Lat Pulldown'] },
+    { name: 'Lower', lifts: ['Barbell Back Squat', 'Romanian Deadlift', 'Leg Press', 'Standing Calf Raise'] },
+  ],
+  full: [
+    { name: 'Full body A', lifts: ['Barbell Back Squat', 'Barbell Bench Press', 'Barbell Row'] },
+    { name: 'Full body B', lifts: ['Romanian Deadlift', 'Overhead Press', 'Lat Pulldown'] },
+    { name: 'Full body C', lifts: ['Leg Press', 'Incline Dumbbell Press', 'Seated Cable Row'] },
+  ],
+};
 
 const SCALE = 30;
 
@@ -43,13 +63,17 @@ export function BuilderForm({
   mode = 'create',
   mesocycleId,
   initial,
+  unit,
 }: {
   workspaceId: string;
   exercises: Ex[];
   mode?: 'create' | 'edit';
   mesocycleId?: string;
   initial?: BuilderInitial;
+  unit: WeightUnit;
 }) {
+  const maxLoad = unit === 'lb' ? 2205 : 1000;
+  const maxStep = unit === 'lb' ? 220 : 100;
   const [state, formAction, pending] = useActionState<ActionState, FormData>(
     mode === 'edit' ? updateMesocycleAction : createMesocycleAction,
     {},
@@ -63,9 +87,9 @@ export function BuilderForm({
   const [days, setDays] = useState<Day[]>(() => (initial?.days.length
     ? initial.days
     : [
-      { name: 'Push', rxs: [DEFAULT_RX(bench)] },
-      { name: 'Pull', rxs: [DEFAULT_RX(row)] },
-      { name: 'Legs', rxs: [DEFAULT_RX(squat)] },
+      { name: 'Push', rxs: [DEFAULT_RX(bench, unit)] },
+      { name: 'Pull', rxs: [DEFAULT_RX(row, unit)] },
+      { name: 'Legs', rxs: [DEFAULT_RX(squat, unit)] },
     ]));
 
   const byId = useMemo(() => new Map(exercises.map((e) => [e.id, e])), [exercises]);
@@ -73,14 +97,20 @@ export function BuilderForm({
   function updateDay(i: number, patch: Partial<Day>) {
     setDays((d) => d.map((x, idx) => (idx === i ? { ...x, ...patch } : x)));
   }
+  function applyTemplate(kind: TemplateKind) {
+    setDays(TEMPLATE_DAYS[kind].map((day) => ({
+      name: day.name,
+      rxs: day.lifts.map((lift) => DEFAULT_RX(exercises.find((e) => e.name === lift)?.id ?? first, unit)),
+    })));
+  }
   function addDay() {
-    setDays((d) => [...d, { name: `Day ${d.length + 1}`, rxs: [DEFAULT_RX(first)] }]);
+    setDays((d) => [...d, { name: `Day ${d.length + 1}`, rxs: [DEFAULT_RX(first, unit)] }]);
   }
   function removeDay(i: number) {
     setDays((d) => d.filter((_, idx) => idx !== i));
   }
   function addRx(dayI: number) {
-    setDays((d) => d.map((day, idx) => (idx === dayI ? { ...day, rxs: [...day.rxs, DEFAULT_RX(first)] } : day)));
+    setDays((d) => d.map((day, idx) => (idx === dayI ? { ...day, rxs: [...day.rxs, DEFAULT_RX(first, unit)] } : day)));
   }
   function removeRx(dayI: number, rxI: number) {
     setDays((d) => d.map((day, idx) => (idx === dayI ? { ...day, rxs: day.rxs.filter((_, j) => j !== rxI) } : day)));
@@ -112,6 +142,7 @@ export function BuilderForm({
     <form action={formAction}>
       {state.error && <div className="banner-error" role="alert" style={{ marginBottom: 18 }}>{state.error}</div>}
       <input type="hidden" name="workspaceId" value={workspaceId} />
+      <input type="hidden" name="weightUnit" value={unit} />
       {mode === 'edit' && <input type="hidden" name="mesocycleId" value={mesocycleId ?? ''} />}
       {days.map((day, i) => <input key={`dn-${i}`} type="hidden" name="dayName" value={day.name} />)}
       {days.map((day, i) => <input key={`dp-${i}`} type="hidden" name="dayPayload" value={JSON.stringify(day.rxs)} />)}
@@ -156,6 +187,12 @@ export function BuilderForm({
               <h2 id="days-title" className="sec-title">Training days</h2>
               <span className="sec-meta">{days.length} days · {totalSets} sets / week</span>
             </div>
+            <div className="row" style={{ flexWrap: 'wrap', gap: 6, marginTop: 12 }}>
+              <span className="eyebrow" style={{ marginRight: 4, alignSelf: 'center' }}>Templates</span>
+              <button type="button" className="btn btn-sm" onClick={() => applyTemplate('ppl')}>Push / Pull / Legs</button>
+              <button type="button" className="btn btn-sm" onClick={() => applyTemplate('upper_lower')}>Upper / Lower</button>
+              <button type="button" className="btn btn-sm" onClick={() => applyTemplate('full')}>Full body</button>
+            </div>
             <div className="stack" style={{ marginTop: 16 }}>
               {days.map((day, di) => (
                 <div key={di} className="builder-day">
@@ -188,8 +225,8 @@ export function BuilderForm({
                           <th className="rx-num">Sets</th>
                           <th className="rx-num">Rep min</th>
                           <th className="rx-num">Rep max</th>
-                          <th className="rx-num">Load kg</th>
-                          <th className="rx-num">Step kg</th>
+                          <th className="rx-num">Load {unit}</th>
+                          <th className="rx-num">Step {unit}</th>
                           <th className="rx-rest">Rest s</th>
                           <th className="rx-del"><span className="sr-only">Remove</span></th>
                         </tr>
@@ -223,14 +260,14 @@ export function BuilderForm({
                                 aria-label="Repetition maximum" />
                             </td>
                             <td>
-                              <input className="inp inp-num" type="number" min={0} max={1000} step={0.5} value={rx.loadKg}
-                                onChange={(e) => updateRx(di, ri, { loadKg: num(e.target.value, rx.loadKg, 0, 1000) })}
-                                aria-label="Starting load in kilograms" />
+                              <input className="inp inp-num" type="number" min={0} max={maxLoad} step={0.5} value={rx.loadKg}
+                                onChange={(e) => updateRx(di, ri, { loadKg: num(e.target.value, rx.loadKg, 0, maxLoad) })}
+                                aria-label={`Starting load in ${unit === 'kg' ? 'kilograms' : 'pounds'}`} />
                             </td>
                             <td>
-                              <input className="inp inp-num" type="number" min={0} max={100} step={0.5} value={rx.stepKg}
-                                onChange={(e) => updateRx(di, ri, { stepKg: num(e.target.value, rx.stepKg, 0, 100) })}
-                                aria-label="Load step in kilograms" />
+                              <input className="inp inp-num" type="number" min={0} max={maxStep} step={0.5} value={rx.stepKg}
+                                onChange={(e) => updateRx(di, ri, { stepKg: num(e.target.value, rx.stepKg, 0, maxStep) })}
+                                aria-label={`Load step in ${unit === 'kg' ? 'kilograms' : 'pounds'}`} />
                             </td>
                             <td className="rx-rest">
                               <input className="inp inp-num" type="number" min={30} max={600} step={15} value={rx.restSec}

@@ -20,6 +20,89 @@ export async function getExercises() {
   return getBuiltinExercises();
 }
 
+export type UserExerciseRow = {
+  id: string;
+  name: string;
+  primary: Muscle[];
+  secondary: Muscle[];
+  equipment: string;
+  isBuiltin: boolean;
+};
+
+export async function getUserExercises(userId: string): Promise<UserExerciseRow[]> {
+  const rows = await query<{
+    id: string; name: string; primary_muscles: Muscle[]; secondary_muscles: Muscle[];
+    equipment: string; is_builtin: boolean;
+  }>(
+    `SELECT e.id, e.name, e.primary_muscles, e.secondary_muscles, e.equipment, e.is_builtin
+     FROM exercises e
+     WHERE e.is_builtin OR e.workspace_id IN (SELECT id FROM workspaces WHERE owner_id = $1)
+     ORDER BY e.is_builtin DESC, e.name ASC`,
+    [userId],
+  );
+  return rows.map((r) => ({
+    id: r.id,
+    name: r.name,
+    primary: r.primary_muscles,
+    secondary: r.secondary_muscles,
+    equipment: r.equipment,
+    isBuiltin: r.is_builtin,
+  }));
+}
+
+export async function getCustomExercises(userId: string) {
+  const all = await getUserExercises(userId);
+  return all.filter((e) => !e.isBuiltin);
+}
+
+export type PersonalRecordRow = {
+  id: string; name: string; primary_muscles: Muscle[];
+  best_e1rm: number; best_weight: number; best_reps: number; last_date: string; set_count: number;
+};
+
+export async function getPersonalRecords(userId: string, limit = 30): Promise<PersonalRecordRow[]> {
+  return query<PersonalRecordRow>(
+    `SELECT e.id, e.name, e.primary_muscles,
+       MAX(sl.weight_kg * (1 + sl.reps / 30.0))::float8 AS best_e1rm,
+       MAX(sl.weight_kg)::float8 AS best_weight,
+       MAX(sl.reps)::int AS best_reps,
+       MAX(s.date) AS last_date,
+       COUNT(*)::int AS set_count
+     FROM set_logs sl
+     JOIN workout_sessions s ON s.id = sl.session_id
+     JOIN exercises e ON e.id = sl.exercise_id
+     WHERE s.athlete_id = $1 AND s.date <= $2 AND sl.completed AND sl.reps > 0 AND sl.weight_kg > 0
+     GROUP BY e.id, e.name, e.primary_muscles
+     ORDER BY best_e1rm DESC
+     LIMIT $3`,
+    [userId, todayDate(), limit],
+  );
+}
+
+export type BodyWeightRow = { id: string; date: string; weight_kg: number };
+
+export async function getBodyWeights(userId: string, limit = 30): Promise<BodyWeightRow[]> {
+  return query<BodyWeightRow>(
+    `SELECT id, date, weight_kg FROM body_weights
+     WHERE user_id = $1 AND date <= $2
+     ORDER BY date DESC LIMIT $3`,
+    [userId, todayDate(), limit],
+  );
+}
+
+export async function getExerciseNotes(
+  userId: string,
+  exerciseIds: string[],
+): Promise<Map<string, string>> {
+  if (exerciseIds.length === 0) return new Map();
+  const rows = await query<{ exercise_id: string; note: string }>(
+    `SELECT exercise_id, note FROM exercise_notes
+     WHERE user_id = $1 AND exercise_id = ANY($2::text[])`,
+    [userId, exerciseIds],
+  );
+  return new Map(rows.map((r) => [r.exercise_id, r.note]));
+}
+
 export type MesoRow = {
   id: string; name: string; weeks: number; goal: string; created_at: string;
   workspace_id: string; day_count: number; assignment_count: number;

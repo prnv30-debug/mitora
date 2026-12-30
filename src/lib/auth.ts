@@ -1,5 +1,6 @@
 import { createHash, randomBytes } from 'node:crypto';
 import { cache } from 'react';
+import { normalizeUnit, type WeightUnit } from './format';
 import { cookies, headers } from 'next/headers';
 import { redirect } from 'next/navigation';
 import bcrypt from 'bcryptjs';
@@ -40,6 +41,7 @@ export type AuthUser = {
   emailVerified: boolean;
   emailVerificationRequired: boolean;
   totpEnabled: boolean;
+  weightUnit: WeightUnit;
 };
 
 export type TwoFactorChallenge = {
@@ -156,11 +158,13 @@ export const getAuthUser = cache(async (): Promise<AuthUser | null> => {
     email_verified: boolean;
     email_verification_required: boolean;
     totp_enabled: boolean;
+    weight_unit: string;
   }>(
     `SELECT u.id, s.id AS session_id, s.token_hash, u.name, u.email, s.expires_at, s.last_seen_at,
        (u.email_verified_at IS NOT NULL) AS email_verified,
        u.email_verification_required,
-       (u.totp_enabled_at IS NOT NULL) AS totp_enabled
+       (u.totp_enabled_at IS NOT NULL) AS totp_enabled,
+       u.weight_unit
      FROM sessions_auth s JOIN users u ON u.id = s.user_id
      WHERE s.token_hash = $1 OR (s.token_hash IS NULL AND s.id = $2)
      ORDER BY (s.token_hash = $1) DESC
@@ -214,6 +218,7 @@ export const getAuthUser = cache(async (): Promise<AuthUser | null> => {
     emailVerified: row.email_verified,
     emailVerificationRequired: row.email_verification_required,
     totpEnabled: row.totp_enabled,
+    weightUnit: normalizeUnit(row.weight_unit),
   };
 });
 

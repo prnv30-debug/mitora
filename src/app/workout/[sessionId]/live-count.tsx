@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useState } from 'react';
-import { fmtKg } from '@/lib/format';
+import { fmtWeight, type WeightUnit } from '@/lib/format';
 
 export function LiveSetCount({ initial }: { initial: number }) {
   const [done, setDone] = useState(initial);
@@ -28,7 +28,7 @@ export function LiveSetCount({ initial }: { initial: number }) {
   );
 }
 
-export function LiveVolume({ initial }: { initial: number }) {
+export function LiveVolume({ initial, unit }: { initial: number; unit: WeightUnit }) {
   const [volume, setVolume] = useState(initial);
 
   useEffect(() => {
@@ -47,7 +47,7 @@ export function LiveVolume({ initial }: { initial: number }) {
     };
   }, []);
 
-  return <strong className="tnum">{fmtKg(volume)} kg</strong>;
+  return <strong className="tnum">{fmtWeight(volume, unit)}</strong>;
 }
 
 export function LiveCount({ initial, total, suffix }: { initial: number; total: number; suffix?: string }) {
