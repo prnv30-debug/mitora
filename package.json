@@ -19,7 +19,7 @@
     "@capacitor/local-notifications": "^9.0.1",
     "@vercel/speed-insights": "^2.1.1",
     "bcryptjs": "^3.0.3",
-    "next": "16.5.2",
+    "next": "16.5.3",
     "pg": "^8.23.1",
     "qrcode": "^1.5.4",
     "react": "19.3.1",
