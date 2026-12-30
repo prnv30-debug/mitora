@@ -4,13 +4,14 @@ import { AppShell } from '@/components/shell';
 import { requireUser } from '@/lib/auth';
 import {
   getDays,
-  getExercises,
+  getUserExercises,
   getMesocycle,
   getMesocycleUsage,
   getPrescriptionsForMeso,
   getWorkspacesForUser,
 } from '@/lib/queries';
 import { ensureBuiltinExercises } from '@/lib/seed';
+import { roundForInput } from '@/lib/format';
 import { BuilderForm, type BuilderDay, type BuilderRx } from '../../new/builder-form';
 import { RenameBlockForm } from './rename-form';
 
@@ -28,8 +29,9 @@ export default async function EditMesocyclePage({ params }: { params: Promise<{ 
     getDays(id),
     getPrescriptionsForMeso(id),
     getMesocycleUsage(id),
-    getExercises(),
+    getUserExercises(user.id),
   ]);
+  const unit = user.weightUnit;
   const locked = usage.assignments > 0 || usage.sessions > 0;
   const byDay = new Map<string, BuilderRx[]>();
   for (const rx of rxs) {
@@ -39,8 +41,8 @@ export default async function EditMesocyclePage({ params }: { params: Promise<{ 
       sets: Number(rx.sets),
       repMin: Number(rx.rep_min),
       repMax: Number(rx.rep_max),
-      loadKg: Number(rx.load_kg),
-      stepKg: Number(rx.step_kg),
+      loadKg: roundForInput(Number(rx.load_kg), unit),
+      stepKg: roundForInput(Number(rx.step_kg), unit),
       restSec: Number(rx.rest_sec),
     });
     byDay.set(rx.day_id, list);
@@ -92,6 +94,7 @@ export default async function EditMesocyclePage({ params }: { params: Promise<{ 
       ) : (
         <BuilderForm
           workspaceId={ws.id}
+          unit={unit}
           exercises={exercises.map((e) => ({ id: e.id, name: e.name, primary: e.primary }))}
           mode="edit"
           mesocycleId={id}

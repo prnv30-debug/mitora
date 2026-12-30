@@ -3,7 +3,7 @@ import Link from 'next/link';
 import { AppShell } from '@/components/shell';
 import { requireUser } from '@/lib/auth';
 import { getMesocycle, getDays, getPrescriptionsForMeso, getWorkspacesForUser, getAssignmentsForAthleteInWorkspace } from '@/lib/queries';
-import { fmtKg, fmtDate, muscleLabel } from '@/lib/format';
+import { fmtWeight, fmtDate, muscleLabel } from '@/lib/format';
 import { ActivatePlanForm } from './activate-form';
 import { duplicateMesocycleAction } from '@/lib/actions';
 
@@ -13,6 +13,7 @@ const SCALE = 30;
 
 export default async function MesocyclePage({ params }: { params: Promise<{ id: string }> }) {
   const user = await requireUser();
+  const unit = user.weightUnit;
   const { id } = await params;
   const [meso, workspaces] = await Promise.all([getMesocycle(id), getWorkspacesForUser(user.id)]);
   if (!meso) notFound();
@@ -127,8 +128,8 @@ export default async function MesocyclePage({ params }: { params: Promise<{ id: 
                             <div className="cell-sub">{rx.primary_muscles.map(muscleLabel).join(' / ')}</div>
                           </td>
                           <td className="num mono">{rx.sets} × {rx.rep_min}–{rx.rep_max}</td>
-                          <td className="num mono">{fmtKg(rx.load_kg)} kg</td>
-                          <td className="num mono dim">+{fmtKg(rx.step_kg)}</td>
+                          <td className="num mono">{fmtWeight(rx.load_kg, unit)}</td>
+                          <td className="num mono dim">+{fmtWeight(rx.step_kg, unit)}</td>
                           <td className="num mono">{rx.rir_by_week.join('/')} + DL</td>
                         </tr>
                       ))}

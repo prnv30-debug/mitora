@@ -1,35 +1,41 @@
 'use client';
 
 import { useState, useTransition } from 'react';
-import { fmtKg } from '@/lib/format';
+import { fmtWeight, fmtWeightValue, roundForInput, toKg, type WeightUnit } from '@/lib/format';
+import { queuePendingLog } from '@/lib/offline-queue';
 
 export type SetState = { weightKg: number; reps: number; rir: number; done: boolean };
 
 export function SetRow({
-  sessionId, prescriptionId, sessionExerciseId, exerciseId, exerciseName, setIndex, initial, prev, restSec, disabled, logId, onLogged,
+  sessionId, prescriptionId, sessionExerciseId, exerciseId, exerciseName, setIndex, initial, prev, restSec, disabled, logId, unit, onLogged,
 }: {
   sessionId: string; prescriptionId?: string; sessionExerciseId?: string; exerciseId: string; exerciseName: string;
   setIndex: number; initial: SetState; prev?: SetState; restSec: number; disabled: boolean; logId?: string;
+  unit: WeightUnit;
   onLogged?: (state: SetState) => void;
 }) {
   const targetKey = sessionExerciseId ?? prescriptionId ?? '';
-  const [weight, setWeight] = useState(String(initial.weightKg));
+  const [weight, setWeight] = useState(() => String(roundForInput(initial.weightKg, unit)));
   const [reps, setReps] = useState(String(initial.reps));
   const [rir, setRir] = useState(String(initial.rir));
   const [done, setDone] = useState(initial.done);
+  const [offline, setOffline] = useState(false);
   const [savedLogId, setSavedLogId] = useState<string | undefined>(logId);
   const [pr, setPr] = useState(false);
   const [saving, start] = useTransition();
   const [err, setErr] = useState<string | null>(null);
+  const maxWeight = unit === 'lb' ? 2205 : 1000;
 
   function save() {
     if (done || disabled) return;
     setErr(null);
+    const weightKg = Math.round(toKg(Number(weight), unit) * 100) / 100;
+    const payload = sessionExerciseId
+      ? { sessionId, sessionExerciseId, exerciseId, setIndex, weightKg, reps: Number(reps), rir: Number(rir) }
+      : { sessionId, prescriptionId, exerciseId, setIndex, weightKg, reps: Number(reps), rir: Number(rir) };
+    const detail = { sessionExerciseId, weightKg, reps: Number(reps) };
     start(async () => {
       try {
-        const payload = sessionExerciseId
-          ? { sessionId, sessionExerciseId, exerciseId, setIndex, weightKg: Number(weight), reps: Number(reps), rir: Number(rir) }
-          : { sessionId, prescriptionId, exerciseId, setIndex, weightKg: Number(weight), reps: Number(reps), rir: Number(rir) };
         const res = await fetch('/api/log-set', {
           method: 'POST',
           headers: { 'content-type': 'application/json' },
@@ -42,8 +48,7 @@ export function SetRow({
         }
         setDone(true);
         if (data.logId) setSavedLogId(data.logId);
-        const detail = { sessionExerciseId, weightKg: Number(weight), reps: Number(reps) };
-        onLogged?.({ weightKg: Number(weight), reps: Number(reps), rir: Number(rir), done: true });
+        onLogged?.({ weightKg, reps: Number(reps), rir: Number(rir), done: true });
         if (data.pr) {
           setPr(true);
           window.dispatchEvent(new CustomEvent('mitora:pr', {
@@ -53,7 +58,18 @@ export function SetRow({
         window.dispatchEvent(new CustomEvent('mitora:set-logged', { detail }));
         window.dispatchEvent(new CustomEvent('mitora:rest', { detail: { seconds: restSec } }));
       } catch {
-        setErr('Network error — set not saved.');
+        // Keep the set on this device and send it when the network returns.
+        try {
+          queuePendingLog(payload);
+        } catch {
+          setErr('Network error — set not saved.');
+          return;
+        }
+        setDone(true);
+        setOffline(true);
+        onLogged?.({ weightKg, reps: Number(reps), rir: Number(rir), done: true });
+        window.dispatchEvent(new CustomEvent('mitora:set-logged', { detail }));
+        window.dispatchEvent(new CustomEvent('mitora:rest', { detail: { seconds: restSec } }));
       }
     });
   }
@@ -78,8 +94,10 @@ export function SetRow({
         setDone(false);
         setPr(false);
         setSavedLogId(undefined);
+        setOffline(false);
+        const weightKg = Math.round(toKg(Number(weight), unit) * 100) / 100;
         window.dispatchEvent(new CustomEvent('mitora:set-unlogged', {
-          detail: { sessionExerciseId, weightKg: Number(weight), reps: Number(reps) },
+          detail: { sessionExerciseId, weightKg, reps: Number(reps) },
         }));
       } catch {
         setErr('Network error — set not undone.');
@@ -96,18 +114,18 @@ export function SetRow({
       </td>
       <td>
         <span className="set-prev">
-          {prev ? `${fmtKg(prev.weightKg)} × ${prev.reps} @ ${prev.rir}` : '—'}
+          {prev ? `${fmtWeight(prev.weightKg, unit)} × ${prev.reps} @ ${prev.rir}` : '—'}
         </span>
       </td>
       <td>
-        <label className="sr-only" htmlFor={`w-${targetKey}-${setIndex}`}>Weight in kilograms</label>
+        <label className="sr-only" htmlFor={`w-${targetKey}-${setIndex}`}>Weight in {unit === 'kg' ? 'kilograms' : 'pounds'}</label>
         <input
           id={`w-${targetKey}-${setIndex}`}
           className="set-inp"
           type="number"
           inputMode="decimal"
           min={0}
-          max={1000}
+          max={maxWeight}
           step={0.5}
           value={weight}
           onChange={(e) => setWeight(e.target.value)}
@@ -163,6 +181,13 @@ export function SetRow({
         </button>
       </td>
     </tr>
+    {offline && (
+      <tr>
+        <td colSpan={6} role="status" style={{ paddingTop: 0, color: 'var(--dim)', fontSize: 10 }}>
+          Saved offline at {fmtWeightValue(toKg(Number(weight), unit), unit)} {unit} — will sync when you reconnect.
+        </td>
+      </tr>
+    )}
     {err && (
       <tr>
         <td colSpan={6} role="alert" style={{ paddingTop: 0, color: 'var(--danger)', fontSize: 10 }}>

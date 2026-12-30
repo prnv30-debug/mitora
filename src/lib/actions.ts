@@ -27,6 +27,7 @@ import {
 import { ensureBuiltinExercises, createPersonalWorkspace } from './seed';
 import { computeProgression, roundLoad } from './engine/progression';
 import { clientIp, rateLimitDb } from './rate-limit';
+import { normalizeUnit, toKg } from './format';
 import { isEmailConfigured } from './email';
 import {
   hashAuthToken,
@@ -787,6 +788,7 @@ function parseMesocycleForm(formData: FormData): { error: string } | { data: Mes
   if (dayNames.length > 14) return { error: 'A block can have at most 14 training days.' };
 
   const payloads = formData.getAll('dayPayload') as string[];
+  const weightUnit = normalizeUnit(formData.get('weightUnit'));
   const parsedDays: Array<Array<z.infer<typeof rxSchema>>> = [];
   const exerciseIds = new Set<string>();
   for (let di = 0; di < dayNames.length; di++) {
@@ -802,7 +804,15 @@ function parseMesocycleForm(formData: FormData): { error: string } | { data: Mes
     if (items.length > 20) return { error: `Day ${di + 1} has too many exercises.` };
     const rows: Array<z.infer<typeof rxSchema>> = [];
     for (const item of items) {
-      const parsed = rxSchema.safeParse(item);
+      const obj = item && typeof item === 'object' ? (item as Record<string, unknown>) : null;
+      const candidate = obj && weightUnit === 'lb'
+        ? {
+            ...obj,
+            loadKg: Math.round(toKg(Number(obj.loadKg), 'lb') * 100) / 100,
+            stepKg: Math.round(toKg(Number(obj.stepKg), 'lb') * 100) / 100,
+          }
+        : item;
+      const parsed = rxSchema.safeParse(candidate);
       if (parsed.success) rows.push(parsed.data);
     }
     if (rows.length === 0) return { error: `Add at least one exercise to day ${di + 1}.` };
@@ -1627,6 +1637,111 @@ export async function updateLoadAction(formData: FormData): Promise<void> {
   await queryRun('UPDATE prescriptions SET load_kg = $1 WHERE id = $2', [roundLoad(newLoad), prescriptionId]);
   revalidatePath('/plan');
   revalidatePath('/today');
+}
+
+export async function setUnitAction(_prev: ActionState, formData: FormData): Promise<ActionState> {
+  const user = await getAuthUser();
+  if (!user) redirect('/login');
+  const rl = await rateLimitDb(`unit:${user.id}`, 60, 60);
+  if (!rl.ok) return { error: 'Too many changes. Try again shortly.' };
+  const unit = normalizeUnit(formData.get('weightUnit'));
+  await queryRun('UPDATE users SET weight_unit = $1 WHERE id = $2', [unit, user.id]);
+  revalidatePath('/', 'layout');
+  return { ok: true, message: `Weights now show in ${unit}.` };
+}
+
+const MUSCLE_OPTIONS = [
+  'chest', 'back', 'quads', 'hamstrings', 'glutes', 'calves',
+  'front_delts', 'side_delts', 'rear_delts', 'biceps', 'triceps', 'forearms', 'abs',
+] as const;
+const EQUIPMENT_OPTIONS = ['barbell', 'dumbbell', 'machine', 'cable', 'bodyweight', 'other'] as const;
+
+export async function createCustomExerciseAction(_prev: ActionState, formData: FormData): Promise<ActionState> {
+  const user = await getAuthUser();
+  if (!user) redirect('/login');
+  const rl = await rateLimitDb(`exercise-create:${user.id}`, 30, 60 * 60);
+  if (!rl.ok) return { error: 'You are adding exercises too quickly. Try again later.' };
+  const name = cleanName(formData.get('name'), 80);
+  if (name.length < 2) return { error: 'Enter an exercise name.' };
+  const muscle = String(formData.get('muscle') ?? '');
+  const equipment = String(formData.get('equipment') ?? '');
+  if (!MUSCLE_OPTIONS.includes(muscle as (typeof MUSCLE_OPTIONS)[number])) {
+    return { error: 'Pick a primary muscle.' };
+  }
+  if (!EQUIPMENT_OPTIONS.includes(equipment as (typeof EQUIPMENT_OPTIONS)[number])) {
+    return { error: 'Pick the equipment.' };
+  }
+  const ws = await queryOne<{ id: string }>(
+    'SELECT id FROM workspaces WHERE owner_id = $1 ORDER BY created_at ASC LIMIT 1',
+    [user.id],
+  );
+  if (!ws) return { error: 'Plan workspace not found.' };
+  const dup = await queryOne<{ id: string }>(
+    `SELECT id FROM exercises
+     WHERE lower(name) = lower($1) AND (is_builtin OR workspace_id = $2)
+     LIMIT 1`,
+    [name, ws.id],
+  );
+  if (dup) return { error: 'That exercise already exists.' };
+  await queryRun(
+    `INSERT INTO exercises (id, workspace_id, name, primary_muscles, secondary_muscles, equipment, is_builtin)
+     VALUES ($1, $2, $3, $4, $5, $6, false)`,
+    [uid('ex'), ws.id, name, JSON.stringify([muscle]), JSON.stringify([]), equipment],
+  );
+  revalidatePath('/', 'layout');
+  return { ok: true, message: `Added ${name}. It now shows in your exercise picker.` };
+}
+
+export async function saveExerciseNoteAction(_prev: ActionState, formData: FormData): Promise<ActionState> {
+  const user = await getAuthUser();
+  if (!user) redirect('/login');
+  const rl = await rateLimitDb(`note:${user.id}`, 120, 5 * 60);
+  if (!rl.ok) return { error: 'Too many note changes. Try again shortly.' };
+  const exerciseId = String(formData.get('exerciseId') ?? '');
+  const note = String(formData.get('note') ?? '').replace(/\u0000/g, '').trim().slice(0, 500);
+  const ex = await queryOne<{ id: string }>(
+    `SELECT id FROM exercises
+     WHERE id = $1 AND (is_builtin OR workspace_id IN (SELECT id FROM workspaces WHERE owner_id = $2))`,
+    [exerciseId, user.id],
+  );
+  if (!ex) return { error: 'Exercise not found.' };
+  if (!note) {
+    await queryRun('DELETE FROM exercise_notes WHERE user_id = $1 AND exercise_id = $2', [user.id, exerciseId]);
+    return { ok: true, message: 'Note cleared.' };
+  }
+  await queryRun(
+    `INSERT INTO exercise_notes (user_id, exercise_id, note, updated_at)
+     VALUES ($1, $2, $3, now())
+     ON CONFLICT (user_id, exercise_id) DO UPDATE SET note = EXCLUDED.note, updated_at = now()`,
+    [user.id, exerciseId, note],
+  );
+  return { ok: true, message: 'Note saved.' };
+}
+
+export async function logBodyWeightAction(_prev: ActionState, formData: FormData): Promise<ActionState> {
+  const user = await getAuthUser();
+  if (!user) redirect('/login');
+  const rl = await rateLimitDb(`bodyweight:${user.id}`, 30, 5 * 60);
+  if (!rl.ok) return { error: 'Too many entries. Try again shortly.' };
+  const raw = Number(formData.get('weight'));
+  const unit = normalizeUnit(formData.get('weightUnit'));
+  if (!Number.isFinite(raw) || raw <= 0) return { error: 'Enter a valid body weight.' };
+  const kg = toKg(raw, unit);
+  if (kg < 20 || kg > 500) return { error: 'Enter a weight between 20 and 500 kg (44 and 1102 lb).' };
+  const dateRaw = String(formData.get('date') ?? '').trim();
+  const date = dateRaw || todayDate();
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || Number.isNaN(Date.parse(`${date}T00:00:00Z`)) || date > todayDate()) {
+    return { error: 'Pick a valid date that is not in the future.' };
+  }
+  const rounded = Math.round(kg * 100) / 100;
+  await queryRun(
+    `INSERT INTO body_weights (id, user_id, date, weight_kg) VALUES ($1, $2, $3, $4)
+     ON CONFLICT (user_id, date) DO UPDATE SET weight_kg = EXCLUDED.weight_kg`,
+    [uid('bw'), user.id, date, rounded],
+  );
+  revalidatePath('/progress');
+  revalidatePath('/today');
+  return { ok: true, message: 'Body weight saved.' };
 }
 
 export async function deleteAccountAction(_prev: ActionState, formData: FormData): Promise<ActionState> {

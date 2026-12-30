@@ -1575,6 +1575,72 @@ p {
   font-size: 8px;
   flex: 0 0 auto;
 }
+.ex-note-edit {
+  margin-top: 12px;
+  font-family: var(--font-mono);
+  font-size: 10px;
+  letter-spacing: 0.03em;
+  color: var(--dim);
+}
+.ex-note-edit > summary {
+  cursor: pointer;
+  color: var(--muted);
+  text-transform: uppercase;
+  letter-spacing: 0.1em;
+  font-size: 8.5px;
+  list-style: none;
+}
+.ex-note-edit > summary::-webkit-details-marker {
+  display: none;
+}
+.ex-note-text {
+  margin-top: 8px;
+  color: var(--ink-2, var(--ink));
+  line-height: 1.6;
+  white-space: pre-wrap;
+}
+.ex-note-form {
+  margin-top: 8px;
+  max-width: 520px;
+}
+.ex-note-form .inp {
+  width: 100%;
+  min-height: 56px;
+  resize: vertical;
+  font-size: 12px;
+}
+.plate-calc {
+  margin-top: 12px;
+  border-top: 1px solid var(--line);
+  padding-top: 10px;
+}
+.plate-calc-summary {
+  cursor: pointer;
+  font-family: var(--font-mono);
+  font-size: 8.5px;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--muted);
+  list-style: none;
+}
+.plate-calc-summary::-webkit-details-marker {
+  display: none;
+}
+.plate-calc-body {
+  margin-top: 12px;
+  max-width: 520px;
+}
+.plate-calc-result {
+  margin-top: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.plate-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
 .ex-advice {
   margin-top: 8px;
   border-left: 2px solid var(--line-3);
