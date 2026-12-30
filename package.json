@@ -35,6 +35,6 @@
     "eslint": "^10.17.0",
     "eslint-config-next": "16.5.2",
     "sharp": "^0.35.6",
-    "typescript": "^5"
+    "typescript": "^7"
   }
 }
