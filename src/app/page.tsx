@@ -23,7 +23,7 @@ export default async function Home({
         </Link>
         <nav className="lp-nav" aria-label="Landing">
           <a href="#protocol">Protocol</a>
-          <a href="#receipts">Receipts</a>
+          <a href="#receipts">Example</a>
           <a href="#ledger">Ledger</a>
         </nav>
         <div className="lp-top-actions">
@@ -52,7 +52,7 @@ export default async function Home({
         <span>Mitora · Training Ledger · 2026</span>
         <nav className="lp-foot-links" aria-label="Footer">
           <a href="#protocol">Protocol</a>
-          <a href="#receipts">Receipts</a>
+          <a href="#receipts">Example</a>
           <a href="#ledger">Ledger</a>
           <Link href="/privacy">Privacy</Link>
           <Link href="/terms">Terms</Link>

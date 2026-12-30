@@ -1707,6 +1707,7 @@ export async function saveExerciseNoteAction(_prev: ActionState, formData: FormD
   if (!ex) return { error: 'Exercise not found.' };
   if (!note) {
     await queryRun('DELETE FROM exercise_notes WHERE user_id = $1 AND exercise_id = $2', [user.id, exerciseId]);
+    revalidatePath('/', 'layout');
     return { ok: true, message: 'Note cleared.' };
   }
   await queryRun(
@@ -1715,6 +1716,7 @@ export async function saveExerciseNoteAction(_prev: ActionState, formData: FormD
      ON CONFLICT (user_id, exercise_id) DO UPDATE SET note = EXCLUDED.note, updated_at = now()`,
     [user.id, exerciseId, note],
   );
+  revalidatePath('/', 'layout');
   return { ok: true, message: 'Note saved.' };
 }
 

@@ -73,7 +73,7 @@ export default function TermsPage() {
         To the fullest extent permitted by law, Mitora and its developer are
         not liable for indirect, incidental, special, consequential, or
         punitive damages, or for lost profits, data, or gains, arising from
-        your use of the service — including injury or training outcomes. The
+        your use of the service, including injury or training outcomes. The
         total liability for any claim is limited to the amount you paid us,
         which is zero.
       </p>

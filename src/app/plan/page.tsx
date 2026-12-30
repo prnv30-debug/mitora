@@ -47,7 +47,7 @@ export default async function PlanPage() {
           <h1 className="page-title">The <span className="accent">plan.</span></h1>
           <p className="page-sub">
             Written blocks with weekly RIR targets. Activate one block to run it
-            on Today — only one block is active at a time.
+            on Today. Only one block is active at a time.
           </p>
         </div>
         <Link href="/plan/new" className="btn btn-primary btn-lg">New mesocycle</Link>

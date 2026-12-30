@@ -98,7 +98,7 @@ export default async function SettingsPage({
           <h1 className="page-title">The <span className="accent">fine print.</span></h1>
           <p className="page-sub">
             Your account and your ledger. Export the work whenever you want,
-            and leave whenever you want — no email required.
+            and leave whenever you want. No email required.
           </p>
         </div>
       </div>
@@ -121,7 +121,7 @@ export default async function SettingsPage({
               {user.emailVerified
                 ? 'Verified'
                 : user.emailVerificationRequired
-                  ? 'Not verified — check your inbox'
+                  ? 'Not verified. Check your inbox'
                   : 'Not verified'}
             </div>
           </div>
@@ -300,8 +300,8 @@ export default async function SettingsPage({
           <span className="sec-meta">CSV · every logged set</span>
         </div>
         <p className="page-sub" style={{ marginTop: 14 }}>
-          Download every set you have ever logged — date, week, day, exercise,
-          load, reps, RIR, and session notes — in one spreadsheet-friendly file.
+          Download every set you have ever logged: date, week, day, exercise,
+          load, reps, RIR, and session notes, in one spreadsheet-friendly file.
         </p>
         <div className="row" style={{ marginTop: 16, flexWrap: 'wrap' }}>
           <a href="/api/export" className="btn">Export sets (CSV)</a>

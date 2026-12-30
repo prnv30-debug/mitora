@@ -39,16 +39,16 @@ export default async function LoginPage({
             The ledger <span className="accent">for lifters.</span>
           </h1>
           <p className="auth-poster-sub">
-            Mesocycles, RIR targets, and honest set counts — written down.
+            Mesocycles, RIR targets, and honest set counts, written down.
             Mitora plans the block, you log the work, and the numbers decide
             when the load moves.
           </p>
         </div>
 
         <div className="auth-meta">
-          <span>01 — Plan</span>
-          <span>02 — Log</span>
-          <span>03 — Progress</span>
+          <span>01 · Plan</span>
+          <span>02 · Log</span>
+          <span>03 · Progress</span>
           <span>No streaks. No guessing.</span>
         </div>
       </section>
@@ -83,7 +83,7 @@ export default async function LoginPage({
             New here? <Link href="/register">Create an account →</Link>
           </p>
           <p className="hint" style={{ marginTop: 14 }}>
-            New accounts open with a clean ledger — log a workout right away,
+            New accounts open with a clean ledger. Log a workout right away,
             or build a plan when you want one.
           </p>
           <p className="auth-legal">
