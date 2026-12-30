@@ -2,8 +2,10 @@
 
 import { useEffect, useMemo, useState } from 'react';
 import { removeWorkoutExerciseAction } from '@/lib/actions';
-import { fmtKg, muscleLabel } from '@/lib/format';
+import { fmtWeight, muscleLabel, type WeightUnit } from '@/lib/format';
 import { SetRow, type SetState } from './logger';
+import { ExerciseNote } from './exercise-note';
+import { PlateCalculator } from './plate-calculator';
 
 export type FreeformLog = {
   id: string;
@@ -33,6 +35,8 @@ export function FreeformExercise({
   logs,
   previous,
   disabled,
+  unit,
+  note,
 }: {
   sessionId: string;
   sessionExerciseId: string;
@@ -45,6 +49,8 @@ export function FreeformExercise({
   logs: FreeformLog[];
   previous: PreviousSet[];
   disabled: boolean;
+  unit: WeightUnit;
+  note?: string;
 }) {
   const logByIndex = useMemo(() => new Map(logs.map((l) => [l.set_index, l])), [logs]);
   const prevByIndex = useMemo(() => new Map(previous.map((p) => [p.set_index, p])), [previous]);
@@ -69,7 +75,7 @@ export function FreeformExercise({
     };
   }, [sessionExerciseId]);
   const prevSummary = previous.length > 0
-    ? previous.map((p) => `${fmtKg(p.weight_kg)}×${p.reps}@${p.rir}`).join(' · ')
+    ? previous.map((p) => `${fmtWeight(p.weight_kg, unit)}×${p.reps}@${p.rir}`).join(' · ')
     : 'First time';
 
   return (
@@ -109,7 +115,7 @@ export function FreeformExercise({
               <tr>
                 <th>Set</th>
                 <th>Previous</th>
-                <th>Weight kg</th>
+                <th>Weight {unit}</th>
                 <th>Reps</th>
                 <th>RIR</th>
                 <th><span className="sr-only">Log set</span></th>
@@ -129,6 +135,7 @@ export function FreeformExercise({
                     setIndex={i}
                     restSec={120}
                     disabled={disabled}
+                    unit={unit}
                     logId={existing?.id}
                     prev={prev ? { weightKg: prev.weight_kg, reps: prev.reps, rir: prev.rir, done: true } : undefined}
                     initial={{
@@ -154,6 +161,9 @@ export function FreeformExercise({
           )}
         </>
       )}
+
+      <PlateCalculator unit={unit} />
+      <ExerciseNote exerciseId={exerciseId} note={note ?? ''} />
     </section>
   );
 }

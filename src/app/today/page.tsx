@@ -4,7 +4,7 @@ import { requireUser } from '@/lib/auth';
 import { getDashboardStats, getRecentSessions } from '@/lib/queries';
 import { getTodayPlan } from '@/lib/program';
 import { startWorkoutAction, startSessionAction } from '@/lib/actions';
-import { fmtKg, fmtDate } from '@/lib/format';
+import { fmtWeight, fmtWeightValue, fmtDate } from '@/lib/format';
 import { todayDate } from '@/lib/db';
 
 function todayLabel(date: string) {
@@ -28,6 +28,7 @@ export default async function TodayPage({
   searchParams: Promise<{ done?: string }>;
 }) {
   const user = await requireUser();
+  const unit = user.weightUnit;
   const { done } = await searchParams;
   const today = todayDate();
   const [stats, plan, recentAll] = await Promise.all([
@@ -114,7 +115,7 @@ export default async function TodayPage({
         </div>
         <div className="readout-cell">
           <div className="readout-k">Tonnage · 7 days</div>
-          <div className="readout-v">{fmtKg(stats.totalVolume)}<small>kg</small></div>
+          <div className="readout-v">{fmtWeightValue(stats.totalVolume, unit)}<small>{unit}</small></div>
           <div className="readout-sub">Weight × reps</div>
         </div>
       </div>
@@ -235,7 +236,7 @@ export default async function TodayPage({
                     </td>
                     <td className="num mono">{s.exercise_count ?? 0}</td>
                     <td className="num mono">{s.set_count ?? 0}</td>
-                    <td className="num mono">{fmtKg(s.volume ?? 0)} kg</td>
+                    <td className="num mono">{fmtWeight(s.volume ?? 0, unit)}</td>
                     <td className="num">
                       <Link href={`/workout/${s.id}`}>{statusChip(s.status)}</Link>
                     </td>

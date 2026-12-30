@@ -7,6 +7,10 @@ import { query, queryOne } from '@/lib/db';
 import { describeUserAgent, formatSessionTime } from '@/lib/device';
 import { isEmailConfigured } from '@/lib/email';
 import { fmtDate } from '@/lib/format';
+import { getCustomExercises } from '@/lib/queries';
+import { UnitForm } from './unit-form';
+import { CustomExerciseForm } from './custom-exercise-form';
+import { RestAlertsForm } from './rest-alerts-form';
 import { BeginTotpForm } from './begin-totp-form';
 import { ChangePasswordForm } from './change-password-form';
 import { InstallApp } from '@/components/install-app';
@@ -35,7 +39,7 @@ export default async function SettingsPage({
   const user = await requireUser();
   const emailConfigured = isEmailConfigured();
   const { twofa, session } = await searchParams;
-  const [info, security, sessions] = await Promise.all([
+  const [info, security, sessions, customExercises] = await Promise.all([
     queryOne<{ created_at: string | Date; sessions: number; logs: number }>(
       `SELECT u.created_at,
          (SELECT count(*)::int FROM workout_sessions s WHERE s.athlete_id = u.id) AS sessions,
@@ -62,6 +66,7 @@ export default async function SettingsPage({
        LIMIT 20`,
       [user.id, user.sessionId],
     ),
+    getCustomExercises(user.id),
   ]);
   const activeSessions = security?.active_sessions ?? sessions.length;
   const recoveryCodesLeft = security?.recovery_codes_left ?? 0;
@@ -138,6 +143,51 @@ export default async function SettingsPage({
             <ResendVerificationForm />
           </>
         )}
+      </section>
+
+      <section className="sec" aria-labelledby="units-title">
+        <div className="sec-head">
+          <h2 id="units-title" className="sec-title">Weight unit</h2>
+          <span className="sec-meta">Shown across the app</span>
+        </div>
+        <p className="page-sub" style={{ marginTop: 14 }}>
+          Choose kilograms or pounds. All saved lifts stay exact; only the display and inputs change.
+        </p>
+        <UnitForm unit={user.weightUnit} />
+      </section>
+
+      <section className="sec" aria-labelledby="rest-alerts-title">
+        <div className="sec-head">
+          <h2 id="rest-alerts-title" className="sec-title">Rest alerts</h2>
+          <span className="sec-meta">Sound · vibration · notification</span>
+        </div>
+        <p className="page-sub" style={{ marginTop: 14 }}>
+          Get a sound, a vibration and a notification when your rest timer ends.
+        </p>
+        <RestAlertsForm />
+      </section>
+
+      <section className="sec" aria-labelledby="exercise-library-title">
+        <div className="sec-head">
+          <h2 id="exercise-library-title" className="sec-title">Exercise library</h2>
+          <span className="sec-meta">{customExercises.length} custom {customExercises.length === 1 ? 'exercise' : 'exercises'}</span>
+        </div>
+        <p className="page-sub" style={{ marginTop: 14 }}>
+          Add your own exercises. Custom exercises appear in the workout picker and the plan builder.
+        </p>
+        {customExercises.length > 0 && (
+          <ul className="session-list">
+            {customExercises.map((ex) => (
+              <li className="session-row" key={ex.id}>
+                <div className="session-info">
+                  <div className="session-device">{ex.name}</div>
+                  <div className="session-meta">{ex.primary.map((m) => m.replace(/_/g, ' ')).join(' / ')} · {ex.equipment}</div>
+                </div>
+              </li>
+            ))}
+          </ul>
+        )}
+        <CustomExerciseForm />
       </section>
 
       <section className="sec" aria-labelledby="password-title">

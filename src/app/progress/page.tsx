@@ -7,8 +7,12 @@ import {
   getRecentSessions,
   getE1RMHistory,
   getTrackedExercises,
+  getPersonalRecords,
+  getBodyWeights,
 } from '@/lib/queries';
-import { fmtKg, fmtDate, muscleLabel } from '@/lib/format';
+import { fmtWeight, fmtWeightValue, fmtDate, muscleLabel, type WeightUnit } from '@/lib/format';
+import { todayDate } from '@/lib/db';
+import { BodyWeightForm } from './body-weight-form';
 
 const MEV = 8;
 const MRV = 22;
@@ -28,7 +32,7 @@ function chartPoints(values: number[]) {
   });
 }
 
-function LiftChart({ name, best, history }: { name: string; best: number; history: Array<{ date: string; e1rm: number }> }) {
+function LiftChart({ name, best, history, unit }: { name: string; best: number; history: Array<{ date: string; e1rm: number }>; unit: WeightUnit }) {
   const points = chartPoints(history.map((h) => h.e1rm));
   const path = points.map(([x, y], i) => `${i === 0 ? 'M' : 'L'}${x.toFixed(1)} ${y.toFixed(1)}`).join(' ');
   const first = history[0]!;
@@ -41,10 +45,10 @@ function LiftChart({ name, best, history }: { name: string; best: number; histor
       <div className="lift-chart-head">
         <span className="lift-chart-name">{name}</span>
         <span className="lift-chart-now">
-          {fmtKg(latest.e1rm)} kg
+          {fmtWeight(latest.e1rm, unit)}
           {history.length > 1 && (
             <span className={`lift-chart-delta ${delta >= 0 ? 'up' : 'down'}`}>
-              {delta >= 0 ? '+' : ''}{fmtKg(delta)}
+              {delta >= 0 ? '+' : ''}{fmtWeightValue(delta, unit)}
             </span>
           )}
         </span>
@@ -61,7 +65,7 @@ function LiftChart({ name, best, history }: { name: string; best: number; histor
       </svg>
       <div className="row-between hint" style={{ marginTop: 4 }}>
         <span>{fmtDate(first.date)}</span>
-        <span>Best {fmtKg(best)} kg</span>
+        <span>Best {fmtWeight(best, unit)}</span>
         <span>{fmtDate(latest.date)}</span>
       </div>
     </div>
@@ -81,12 +85,16 @@ export default async function ProgressPage({
   searchParams: Promise<{ exercise?: string }>;
 }) {
   const user = await requireUser();
+  const unit = user.weightUnit;
+  const today = todayDate();
   const { exercise } = await searchParams;
-  const [stats, volume, recentAll, tracked] = await Promise.all([
+  const [stats, volume, recentAll, tracked, prs, weights] = await Promise.all([
     getDashboardStats(user.id),
     getWeeklyVolume(user.id),
     getRecentSessions(user.id, 12),
     getTrackedExercises(user.id),
+    getPersonalRecords(user.id),
+    getBodyWeights(user.id),
   ]);
   const sessions = recentAll.filter((s) => s.status !== 'planned').slice(0, 10);
   const selected = tracked.find((t) => t.id === exercise) ?? tracked[0] ?? null;
@@ -125,7 +133,7 @@ export default async function ProgressPage({
         </div>
         <div className="readout-cell">
           <div className="readout-k">Tonnage · 7 days</div>
-          <div className="readout-v">{fmtKg(stats.totalVolume)}<small>kg</small></div>
+          <div className="readout-v">{fmtWeightValue(stats.totalVolume, unit)}<small>{unit}</small></div>
           <div className="readout-sub">Weight × reps</div>
         </div>
         <div className="readout-cell">
@@ -206,7 +214,7 @@ export default async function ProgressPage({
                 <button type="submit" className="btn btn-sm">View trend</button>
               </form>
               {history.length > 0 ? (
-                <LiftChart name={selected.name} best={best} history={history} />
+                <LiftChart name={selected.name} best={best} history={history} unit={unit} />
               ) : (
                 <div className="empty-chart" style={{ margin: '16px 0' }}>
                   This exercise doesn’t have completed sets yet.
@@ -251,8 +259,81 @@ export default async function ProgressPage({
                     </td>
                     <td className="dim">{ex.primary_muscles.map(muscleLabel).join(' / ')}</td>
                     <td className="num mono">{ex.set_count}</td>
-                    <td className="num mono">{fmtKg(ex.best_e1rm)} kg</td>
+                    <td className="num mono">{fmtWeight(ex.best_e1rm, unit)}</td>
                     <td className="num mono">{fmtDate(ex.last_date)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </section>
+
+      <section className="sec" aria-labelledby="pr-title">
+        <div className="sec-head">
+          <h2 id="pr-title" className="sec-title">Personal records</h2>
+          <span className="sec-meta">Best sets · all time</span>
+        </div>
+        {prs.length === 0 ? (
+          <div className="empty" style={{ marginTop: 16 }}>
+            <p className="empty-sub">Log a weighted set and your best lifts will show up here.</p>
+          </div>
+        ) : (
+          <div className="tbl-wrap">
+            <table className="tbl">
+              <thead>
+                <tr>
+                  <th>Exercise</th>
+                  <th className="num">Best e1RM</th>
+                  <th className="num">Heaviest weight</th>
+                  <th className="num">Reps</th>
+                  <th className="num">Last done</th>
+                </tr>
+              </thead>
+              <tbody>
+                {prs.map((pr) => (
+                  <tr key={pr.id}>
+                    <td>
+                      <Link href={`/progress?exercise=${encodeURIComponent(pr.id)}#e1rm-title`} className="cell-title">
+                        {pr.name}
+                      </Link>
+                      <div className="cell-sub">{pr.primary_muscles.map(muscleLabel).join(' / ')}</div>
+                    </td>
+                    <td className="num mono">{fmtWeight(pr.best_e1rm, unit)}</td>
+                    <td className="num mono">{fmtWeight(pr.best_weight, unit)}</td>
+                    <td className="num mono">{pr.best_reps}</td>
+                    <td className="num mono">{fmtDate(pr.last_date)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </section>
+
+      <section className="sec" aria-labelledby="body-weight-title">
+        <div className="sec-head">
+          <h2 id="body-weight-title" className="sec-title">Body weight</h2>
+          <span className="sec-meta">{weights.length > 0 ? `Latest ${fmtWeight(weights[0]!.weight_kg, unit)}` : 'Track over time'}</span>
+        </div>
+        <p className="page-sub" style={{ marginTop: 14 }}>
+          Log your body weight for the day. One entry per date; saving again replaces it.
+        </p>
+        <BodyWeightForm unit={unit} today={today} />
+        {weights.length > 0 && (
+          <div className="tbl-wrap" style={{ marginTop: 20 }}>
+            <table className="tbl">
+              <thead>
+                <tr>
+                  <th>Date</th>
+                  <th className="num">Weight</th>
+                </tr>
+              </thead>
+              <tbody>
+                {weights.map((w) => (
+                  <tr key={w.id}>
+                    <td className="mono">{fmtDate(w.date)}</td>
+                    <td className="num mono">{fmtWeight(w.weight_kg, unit)}</td>
                   </tr>
                 ))}
               </tbody>
@@ -295,7 +376,7 @@ export default async function ProgressPage({
                     </td>
                     <td className="num mono">{s.exercise_count ?? 0}</td>
                     <td className="num mono">{s.set_count ?? 0}</td>
-                    <td className="num mono">{fmtKg(s.volume ?? 0)} kg</td>
+                    <td className="num mono">{fmtWeight(s.volume ?? 0, unit)}</td>
                     <td className="num">{statusChip(s.status)}</td>
                   </tr>
                 ))}

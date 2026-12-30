@@ -1,7 +1,35 @@
+export type WeightUnit = 'kg' | 'lb';
+
+const LB_PER_KG = 2.2046226218;
+
+export function normalizeUnit(value: unknown): WeightUnit {
+  return value === 'lb' ? 'lb' : 'kg';
+}
+
+export function toKg(value: number, unit: WeightUnit): number {
+  return unit === 'lb' ? value / LB_PER_KG : value;
+}
+
+export function fromKg(kg: number, unit: WeightUnit): number {
+  return unit === 'lb' ? kg * LB_PER_KG : kg;
+}
+
+export function roundForInput(kg: number, unit: WeightUnit): number {
+  return Math.round(fromKg(kg, unit) * 10) / 10;
+}
+
 export function fmtKg(n: number): string {
   if (Number.isNaN(n)) return '-';
   const v = Math.round(n * 10) / 10;
   return Number.isInteger(v) ? String(v) : v.toFixed(1);
+}
+
+export function fmtWeightValue(kg: number, unit: WeightUnit): string {
+  return fmtKg(fromKg(kg, unit));
+}
+
+export function fmtWeight(kg: number, unit: WeightUnit): string {
+  return `${fmtWeightValue(kg, unit)} ${unit}`;
 }
 
 export function fmtDate(iso: string): string {

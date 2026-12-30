@@ -1,33 +1,52 @@
 'use client';
 
 import { useEffect } from 'react';
+import { flushPendingLogs } from '@/lib/offline-queue';
 
 export function PwaRegister() {
   useEffect(() => {
-    if (process.env.NODE_ENV !== 'production') return;
-    if (!('serviceWorker' in navigator)) return;
-
-    const register = () => {
-      navigator.serviceWorker
-        .register('/sw.js', { scope: '/', updateViaCache: 'none' })
-        .then((registration) => {
-          registration.update().catch(() => {});
-        })
-        .catch(() => {});
+    const flush = () => {
+      flushPendingLogs().catch(() => {});
     };
-
-    register();
-
-    const refresh = () => {
-      if (document.visibilityState !== 'visible') return;
-      navigator.serviceWorker
-        .getRegistration()
-        .then((registration) => registration?.update())
-        .catch(() => {});
+    flush();
+    window.addEventListener('online', flush);
+    const onVisible = () => {
+      if (document.visibilityState === 'visible') flush();
     };
+    document.addEventListener('visibilitychange', onVisible);
+    const timer = window.setInterval(flush, 15000);
 
-    document.addEventListener('visibilitychange', refresh);
-    return () => document.removeEventListener('visibilitychange', refresh);
+    let removeSw = () => {};
+    if (process.env.NODE_ENV === 'production' && 'serviceWorker' in navigator) {
+      const register = () => {
+        navigator.serviceWorker
+          .register('/sw.js', { scope: '/', updateViaCache: 'none' })
+          .then((registration) => {
+            registration.update().catch(() => {});
+          })
+          .catch(() => {});
+      };
+
+      register();
+
+      const refresh = () => {
+        if (document.visibilityState !== 'visible') return;
+        navigator.serviceWorker
+          .getRegistration()
+          .then((registration) => registration?.update())
+          .catch(() => {});
+      };
+
+      document.addEventListener('visibilitychange', refresh);
+      removeSw = () => document.removeEventListener('visibilitychange', refresh);
+    }
+
+    return () => {
+      window.removeEventListener('online', flush);
+      document.removeEventListener('visibilitychange', onVisible);
+      window.clearInterval(timer);
+      removeSw();
+    };
   }, []);
 
   return null;

@@ -12,6 +12,7 @@ ALTER TABLE users ADD COLUMN IF NOT EXISTS totp_pending_secret text;
 ALTER TABLE users ADD COLUMN IF NOT EXISTS totp_pending_expires_at timestamptz;
 ALTER TABLE users ADD COLUMN IF NOT EXISTS totp_enabled_at timestamptz;
 ALTER TABLE users ADD COLUMN IF NOT EXISTS totp_last_used_step bigint;
+ALTER TABLE users ADD COLUMN IF NOT EXISTS weight_unit text NOT NULL DEFAULT 'kg' CHECK (weight_unit IN ('kg', 'lb'));
 
 CREATE TABLE IF NOT EXISTS sessions_auth (
   id text PRIMARY KEY,
@@ -227,6 +228,24 @@ CREATE INDEX IF NOT EXISTS idx_ws_athlete_done_date ON workout_sessions(athlete_
 CREATE INDEX IF NOT EXISTS idx_ws_assign_week_status ON workout_sessions(assignment_id, week, status);
 CREATE INDEX IF NOT EXISTS idx_setlogs_exercise_session ON set_logs(exercise_id, session_id) WHERE completed;
 CREATE INDEX IF NOT EXISTS idx_setlogs_prescription_session ON set_logs(prescription_id, session_id) WHERE completed;
+
+CREATE TABLE IF NOT EXISTS body_weights (
+  id text PRIMARY KEY,
+  user_id text NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  date date NOT NULL,
+  weight_kg double precision NOT NULL CHECK (weight_kg > 0 AND weight_kg <= 1000),
+  created_at timestamptz NOT NULL DEFAULT now(),
+  UNIQUE (user_id, date)
+);
+CREATE INDEX IF NOT EXISTS idx_body_weights_user_date ON body_weights(user_id, date DESC);
+
+CREATE TABLE IF NOT EXISTS exercise_notes (
+  user_id text NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  exercise_id text NOT NULL REFERENCES exercises(id) ON DELETE CASCADE,
+  note text NOT NULL DEFAULT '',
+  updated_at timestamptz NOT NULL DEFAULT now(),
+  PRIMARY KEY (user_id, exercise_id)
+);
 
 CREATE TABLE IF NOT EXISTS rate_limits (
   key text PRIMARY KEY,
